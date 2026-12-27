@@ -2820,9 +2820,10 @@ async def agent_autoblock(request: Request):
     srv = _server_url(request)
     h = hashlib.sha256(AGENT_FILES["rdp-autoblock.ps1"].read_bytes()).hexdigest().upper()
     k = "k" if srv.startswith("https") else ""
-    get = (f"$f=\"$env:TEMP\\rdp-autoblock.ps1\"; curl.exe -fsS{k} --noproxy '*' '{srv}/agents/rdp-autoblock.ps1' -o $f; "
-           f"if((Get-FileHash $f -Algorithm SHA256).Hash -ne '{h}'){{throw 'file hash mismatch'}}; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f ")
-    return {"install": get + "-Install", "sha256": h, "server": srv}
+    # 해시 확인이 어떤 이유로든 실패하면(명령 오류 포함) 실행하지 않도록 Stop 범위 안에서 — 사용자의 창 설정은 바꾸지 않음
+    get = (f"& {{ $ErrorActionPreference='Stop'; $f=\"$env:TEMP\\rdp-autoblock.ps1\"; curl.exe -fsS{k} --noproxy '*' '{srv}/agents/rdp-autoblock.ps1' -o $f; if($LASTEXITCODE){{throw 'download failed'}}; "
+           f"$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($f))).Replace('-',''); if($h -ne '{h}'){{throw 'file hash mismatch'}}; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f ")
+    return {"install": get + "-Install }", "sha256": h, "server": srv}
 
 
 def _cert_path() -> Path | None:

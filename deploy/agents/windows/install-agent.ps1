@@ -32,6 +32,9 @@ param(
     [switch]$UseProxy          # 기본: AIOps 서버 접속은 시스템(IE) 프록시를 거치지 않음(내부 주소 가로채기 방지)
 )
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -ne 'Core') {      # PowerShell 7 에서 부르면 7 용 모듈 경로가 섞여 Expand-Archive·Get-FileHash 등이 깨짐
+    $env:PSModulePath = (@("$env:ProgramFiles\WindowsPowerShell\Modules", "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules") + @($env:PSModulePath.Split(';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell(\\7[^\\]*)?\\Modules' }) | Select-Object -Unique) -join ';'
+}
 function Ok($m) { Write-Host "  ✔ $m" -ForegroundColor Green }
 function Step($m) { Write-Host "`n▶ $m" -ForegroundColor Cyan }
 

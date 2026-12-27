@@ -31,6 +31,9 @@ param(
     [string]$Dir = "$env:ProgramData\aiops-autoblock"
 )
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -ne 'Core') {      # PowerShell 7 에서 부르면 7 용 모듈 경로가 섞여 Expand-Archive·Get-FileHash 등이 깨짐
+    $env:PSModulePath = (@("$env:ProgramFiles\WindowsPowerShell\Modules", "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules") + @($env:PSModulePath.Split(';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell(\\7[^\\]*)?\\Modules' }) | Select-Object -Unique) -join ';'
+}
 $Task = 'AIOps AutoBlock'; $Rule = 'AIOps-AutoBlock-'; $Src = 'AIOps AutoBlock'; $Chunk = 500
 $LsmLog = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'
 $RdpLog = 'Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational'

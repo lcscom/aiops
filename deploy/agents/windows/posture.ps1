@@ -9,6 +9,9 @@
 #>
 param([switch]$Register, [switch]$Unregister, [switch]$Show)
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -ne 'Core') {      # PowerShell 7 에서 부르면 7 용 모듈 경로가 섞여 Expand-Archive·Get-FileHash 등이 깨짐
+    $env:PSModulePath = (@("$env:ProgramFiles\WindowsPowerShell\Modules", "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules") + @($env:PSModulePath.Split(';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell(\\7[^\\]*)?\\Modules' }) | Select-Object -Unique) -join ';'
+}
 $Task = 'AIOps Posture'; $Src = 'AIOps Posture'
 if ($Unregister) { Unregister-ScheduledTask $Task -Confirm:$false -ErrorAction SilentlyContinue; return }
 if ($Register) {

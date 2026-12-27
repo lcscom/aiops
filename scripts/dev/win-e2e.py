@@ -3,6 +3,7 @@
 방화벽·계정을 바꾸므로 버리는 VM 에서만 실행한다: WIN_E2E=1 python scripts/dev/win-e2e.py"""
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -29,11 +30,14 @@ def ok(c, m, extra=""):
         bad.append(m)
 
 
-def ps(cmd, timeout=400, show=False):
+CLEAN = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+
+
+def ps(cmd, timeout=400, show=False, env=None):
     """Windows PowerShell 5.1 관리자 창에 붙여 넣은 것과 같게"""
     f = T / "c.ps1"
     f.write_text("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n" + cmd, encoding="utf-8-sig")
-    r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True, timeout=timeout)
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True, timeout=timeout, env=env or CLEAN)
     o = (r.stdout + r.stderr).decode("utf-8", "replace")
     if show or r.returncode:
         print(o[-6000:], flush=True)
@@ -87,12 +91,10 @@ def server():
 
 def agent():
     print("\n== 에이전트 설치(포털이 만든 명령 그대로)")
-    # 공인 IP 가 직접 붙은 서버 흉내 — 러너의 인터넷 카드(DHCP)에 넣으면 연결이 끊기므로 기본 경로가 아닌 가상 카드에만
-    ps("""$main=(Get-NetRoute 0.0.0.0/0 | select -First 1).ifIndex
-$n=Get-NetAdapter -IncludeHidden | ? { $_.Status -eq 'Up' -and $_.ifIndex -ne $main -and $_.InterfaceDescription -match 'Hyper-V Virtual Ethernet|KM-TEST' } | select -First 1
-"가상 카드: $($n.Name)"; if($n){ New-NetIPAddress -InterfaceIndex $n.ifIndex -IPAddress 203.0.113.7 -PrefixLength 24 | Out-Null }; Start-Sleep 4; Get-NetIPAddress -AddressFamily IPv4 | ft InterfaceAlias,IPAddress,PrefixOrigin | Out-String""", show=True)
+    # 공인 IP 가 직접 붙은 서버 흉내 — 러너의 인터넷 카드(DHCP)에 넣으면 연결이 끊기므로 루프백 인터페이스에
+    ps("New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress 203.0.113.7 -PrefixLength 32 | Out-Null; Start-Sleep 4; Get-NetIPAddress -AddressFamily IPv4 | ft InterfaceAlias,IPAddress | Out-String", show=True)
     r = api("POST", "/api/agents/enroll", {"kind": "vm", "role": "public", "days": 1, "public": True})
-    rc, o = ps(r["windows"], 600, True)
+    rc, o = ps(r["windows"], 600, True, {**os.environ, "PSModulePath": r"C:\Program Files\PowerShell\7\Modules;C:\Program Files\PowerShell\Modules"})      # PowerShell 7 에서 부른 것처럼 섞인 환경
     ok(rc == 0 and "도착 확인 실패" not in o and ("이벤트 로그 도착 확인" in o or "연결 확인(하트비트)" in o), "설치 명령 성공 · 서비스가 보낸 데이터 도착")
     ok("노출 점검을 등록하지 못했습니다" not in o and "등록 완료" in o, "노출 점검 등록")
     ps("net use \\\\127.0.0.1\\IPC$ /user:nosuchuser wrongpw 2>&1 | Out-Null; net user e2etemp 'Zx9!kq-Long-2026' /add | Out-Null; exit 0")
@@ -149,10 +151,12 @@ def autoblock():
     s = f"& '{AB}\\rdp-autoblock.ps1'"
     ps("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False")
     c = api("GET", "/api/agents/autoblock")["install"]
+    rc, o = ps(re.sub(r"-ne '[0-9A-F]{64}'", "-ne '00'", c))
+    ok(rc != 0 and "hash mismatch" in o and not Path(AB).exists(), "파일이 다르면 실행하지 않음", o)
     rc, o = ps(c)
     ok("방화벽이 꺼져" in o, "방화벽이 꺼져 있으면 설치를 멈춤", o)
     ps("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True")
-    rc, o = ps(c + " -User e2etemp", 400, True)
+    rc, o = ps(c.replace("-Install", "-Install -User e2etemp"), 400, True)
     ok(rc == 0 and "동작 중" in o and "시험 중" in o, "설치 · 동작 중 · 시험 기간 안내")
     st = lambda: json.loads(Path(AB, "state.json").read_text(encoding="utf-8-sig"))   # noqa: E731
     ok(st()["secId"] > 0, "보안 로그 읽기", str(st())[:300])
@@ -189,7 +193,7 @@ def autoblock():
     ps("Start-Sleep 20")
     t = pj("Get-ScheduledTask 'AIOps AutoBlock' | select @{n='s';e={\"$($_.State)\"}}")
     ok(not blk() and t["s"] == "Disabled", "확정하지 않으면 차단을 모두 풀고 멈춤", f"{t} {str(blk())[:200]}")
-    rc, o = ps(c + " -User e2etemp")
+    rc, o = ps(c.replace("-Install", "-Install -User e2etemp"))
     ok(rc == 0 and "동작 중" in o and not blk(), "다시 설치하면 새로 시작", o)
     ps(s + " -Uninstall")
     ok(not blk() and not Path(AB).exists() and not pj("@(Get-ScheduledTask 'AIOps AutoBlock' -EA 0).Count"), "제거하면 규칙·작업·파일이 남지 않음")
