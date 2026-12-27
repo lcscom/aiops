@@ -2679,6 +2679,7 @@ async def ingest(req: Request):
 AGENT_DIR = Path(__file__).resolve().parent.parent / "deploy" / "agents"
 AGENT_FILES = {"install-linux.sh": AGENT_DIR / "linux" / "install-agent.sh",
                "install-windows.ps1": AGENT_DIR / "windows" / "install-agent.ps1",
+               "rdp-autoblock.ps1": AGENT_DIR / "windows" / "rdp-autoblock.ps1",
                "uninstall-linux.sh": AGENT_DIR / "linux" / "uninstall-agent.sh"}
 
 
@@ -2810,6 +2811,17 @@ def _win_trust(srv: str) -> str:
     return ("$s='" + srv + "'; curl.exe -fsSk --noproxy '*' \"$s/agents/aiops.crt\" -o \"$env:TEMP\\aiops.crt\"; "
             "'SHA256 ' + ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash((Get-PfxCertificate \"$env:TEMP\\aiops.crt\").RawData)) -replace '-'); "
             "Import-Certificate -FilePath \"$env:TEMP\\aiops.crt\" -CertStoreLocation Cert:\\LocalMachine\\Root")
+
+
+@app.get("/api/agents/autoblock")
+async def agent_autoblock(request: Request):
+    """2.69.0 Windows 로그인 실패 IP 자동 차단 설치 명령 — 받은 파일의 해시를 확인한 뒤 실행. 포털은 명령만 보여 줌"""
+    srv = _server_url(request)
+    h = hashlib.sha256(AGENT_FILES["rdp-autoblock.ps1"].read_bytes()).hexdigest().upper()
+    k = "k" if srv.startswith("https") else ""
+    get = (f"$f=\"$env:TEMP\\rdp-autoblock.ps1\"; curl.exe -fsS{k} --noproxy '*' '{srv}/agents/rdp-autoblock.ps1' -o $f; "
+           f"if((Get-FileHash $f -Algorithm SHA256).Hash -ne '{h}'){{throw 'file hash mismatch'}}; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f ")
+    return {"install": get + "-Install", "sha256": h, "server": srv}
 
 
 def _cert_path() -> Path | None:

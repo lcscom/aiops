@@ -2055,3 +2055,4 @@ i.sw.rules,.tm-pbar.rules i{background:#c0472a}i.sw.flow_drop,.tm-pbar.flow_drop
 @media (max-width:1000px){.tm-legend{position:static;padding:4px 0}.tm-ccp,.tm-ccp.l{position:static;width:auto;margin-top:8px}.tm-ccp .tm-scroll{max-height:420px}}
 .sd-exp{margin:10px 0}
 .sd-mapcard{margin-bottom:12px}.sd-mapcard .tm-mapwrap{width:100%;max-width:1400px;margin:0 auto}.sd-ccs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.sd-ccs button{border:1px solid #e0d0c6;background:#fff;border-radius:12px;padding:3px 10px;font-size:12px;cursor:pointer}.sd-ccs button.bad{border-color:#c62828;color:#c62828}
+.sd-abk{padding:9px 12px;border:1px solid #e0d0c6;border-left:4px solid #b5562a;background:#fff;margin:0 0 10px;font-size:13px}.sd-abk.on{border-left-color:#4f9a39}.sd-auto{color:#2e7d32}

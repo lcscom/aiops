@@ -116,3 +116,23 @@ def test_attack_map_by_country(tmp_path):
     c = {x["cc"]: x for x in m["countries"]}
     assert set(c) == {"AU", "US", "KR"} and (c["US"]["fail"], c["US"]["ips"], c["US"]["ok"]) == (9, 2, 1)
     assert c["US"]["list"][0]["ip"] == "9.9.9.10" and c["KR"]["mine"] == 1 and c["KR"]["ok"] == 0 and m["home"]["label"] == "web01"
+
+
+def test_autoblock_event_marks_attackers(tmp_path):
+    """2.69.0 서버가 스스로 막은 주소·대역이 공격 목록에 표시되고 변경 목록에는 섞이지 않음"""
+    e, h = _hub(tmp_path)
+    for ip in ("5.5.5.5", "7.7.7.9", "6.6.6.6"):
+        for _ in range(3):
+            h.win.handle(_fail(ip))
+    for x in ("5.5.5.5", "7.7.7.0/24"):
+        h.win.handle(_ev(1001, [f"AUTOBLOCK ip={x} count=3 days=7"], ch="Application", prov="AIOps AutoBlock"))
+    d = _detail(h)
+    a = {r["ip"]: bool(r["auto"]) for r in d["attackers"]}
+    assert a == {"5.5.5.5": True, "7.7.7.9": True, "6.6.6.6": False} and d["autoblock"]["n"] == 2 and d["events"] == []
+
+
+def test_autoblock_script_guards():
+    from pathlib import Path
+    raw = (Path(__file__).resolve().parents[1] / "deploy/agents/windows/rdp-autoblock.ps1").read_bytes()
+    s = raw.decode("utf-8-sig")
+    assert raw[:3] == b"\xef\xbb\xbf" and "if (-not $part.Count) { continue }" in s and "Get-OffProfiles" in s and "[int]$Max = 3" in s and "Invoke-WebRequest" not in s

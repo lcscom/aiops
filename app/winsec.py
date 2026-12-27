@@ -70,6 +70,9 @@ def decode(ev: LogEvent) -> dict[str, Any] | None:
         return {"kind": k, "eid": eid, "user": g(0), "session": g(1), "ip": _ip(g(2)), "how": "원격 데스크톱(다시 연결)" if eid == 25 else "원격 데스크톱", "rdp": True} if k else None
     if "RdpCoreTS" in ch or "RdpCoreTS" in pv:
         return {"kind": "fail", "eid": eid, "user": "", "ip": _ip(g(0)), "how": "원격 데스크톱", "why": "인증 전 거부"} if eid == 140 else None
+    if pv == "AIOps AutoBlock" and eid == 1001:             # 2.69.0 rdp-autoblock.ps1 이 남긴 자동 차단
+        m = re.search(r"AUTOBLOCK ip=([0-9A-Fa-f:.]+(?:/24)?) count=(\d+) days=(\d+)", g(0) or ev.message)
+        return {"kind": "autoblock", "eid": eid, "user": "", "ip": m.group(1), "n": int(m.group(2)), "days": int(m.group(3))} if m else None
     if ch == "Security":
         if eid == 4624:
             u, lt = g(5), g(8)
@@ -136,7 +139,7 @@ class WinSec:
         now, old = time.time(), time.time() - ev.ts > 600
         if time.time() - ev.ts > 7 * 86400:
             return None
-        return {"fail": self._fail, "login": self._login, "logoff": self._logoff}.get(d["kind"], self._key)(ev, h, d, now, old)
+        return {"fail": self._fail, "login": self._login, "logoff": self._logoff, "autoblock": self._auto}.get(d["kind"], self._key)(ev, h, d, now, old)
 
     # ------------------------------------------------------------
     def _add(self, ev: LogEvent, kind: str, user: str, ip: str, sev: str, eid: int, msg: str) -> None:
@@ -227,6 +230,11 @@ class WinSec:
             h["known"].add((user, ip))
         return ev
 
+    def _auto(self, ev, h, d, now, old):
+        ev.attrs["no_anomaly"] = 1
+        self._add(ev, "autoblock", "", d["ip"], "info", d["eid"], f"{d['n']}회 → {d['days']}일 차단")
+        return ev
+
     def _logoff(self, ev, h, d, now, old):
         ev.attrs["no_anomaly"] = 1
         u = d["user"].split("\\")[-1].lower()
@@ -309,7 +317,7 @@ class WinSec:
         return {"accounts": [{"user": u, "ips": len(i)} for u, i in sorted(hit.items(), key=lambda x: -len(x[1])) if len(i) >= 2 or u.lower() not in ("administrator", "admin", "guest", "user")],
                 "misread": [{"user": u, "ips": len(i)} for u, i in like.items()]}
 
-    async def _geo(self, host: str, h0: int, okip: dict, blk: set) -> dict:
+    async def _geo(self, host: str, h0: int, okip: dict, blk: set, isauto) -> dict:
         """2.68.0 공격 지도 — 나라별 실패·성공·주소(외부만, 상위 15개)"""
         geo, own, cc = self.hub.geo, self.hub.owner, {}
         rows = {r["ip"]: r for r in await self.store.q("SELECT ip, SUM(n) n, MAX(hr)*3600 last, GROUP_CONCAT(users) users FROM win_fail WHERE host=? AND hr>=? GROUP BY ip ORDER BY n DESC LIMIT 5000", (host, h0))}
@@ -327,6 +335,8 @@ class WinSec:
             x["list"].append({"ip": ip, "n": r.get("n") or 0, "last": max(r.get("last") or 0, okip.get(ip) or 0), "ok": okip.get(ip), "mine": mine, "blocked": ip in blk,
                               "users": [u for u in dict.fromkeys((r.get("users") or "").split(",")) if u][:6]})
         for x in cc.values():
+            for q in x["list"]:
+                q["auto"] = isauto(q["ip"])
             x["list"] = sorted(x["list"], key=lambda q: (-(1 if q["ok"] else 0), -q["n"]))[:15]
             for q in x["list"]:
                 q["own"] = own.label(q["ip"])
@@ -380,11 +390,13 @@ class WinSec:
         atk = await self.store.q("SELECT ip, SUM(n) n, MIN(hr)*3600 first, MAX(hr)*3600 last, GROUP_CONCAT(users) users, COUNT(*) hours FROM win_fail WHERE host=? AND hr>=? GROUP BY ip ORDER BY n DESC LIMIT 100", (host, h0))
         okip = {r["ip"]: r["ts"] for r in await self.store.q("SELECT ip, MAX(ts) ts FROM win_event WHERE host=? AND kind='login' AND ts>? GROUP BY ip", (host, now - hours * 3600))}
         blk = {r["ip"] for r in await self.store.q("SELECT ip FROM threat_block WHERE expires=0 OR expires>?", (now,))}
+        auto = {r["ip"]: r["ts"] for r in await self.store.q("SELECT ip, MAX(ts) ts FROM win_event WHERE host=? AND kind='autoblock' AND ts>? GROUP BY ip", (host, now - KEEP_DAYS * 86400))}
+        isauto = lambda ip: auto.get(ip) or auto.get(ip.rsplit(".", 1)[0] + ".0/24")   # noqa: E731
         us: Counter = Counter()
         for r in atk:
             r["users"] = [u for u in dict.fromkeys((r["users"] or "").split(",")) if u]
             us.update({u: r["n"] for u in r["users"][:20]})
-            r.update(tag(r["ip"]), ok=okip.get(r["ip"]), blocked=r["ip"] in blk, mine=(host.lower(), r["ip"]) in self.trust, _all=r["users"], users=r["users"][:12], nusers=len(r["users"]))
+            r.update(tag(r["ip"]), ok=okip.get(r["ip"]), blocked=r["ip"] in blk, auto=isauto(r["ip"]), mine=(host.lower(), r["ip"]) in self.trust, _all=r["users"], users=r["users"][:12], nusers=len(r["users"]))
         exposed = await self._exposed(host, atk)
         for r in atk:
             r.pop("_all")
@@ -392,7 +404,7 @@ class WinSec:
         for r in await self.store.q("SELECT hr, SUM(n) n FROM win_fail WHERE host=? AND hr>=? GROUP BY hr", (host, h0)):
             ser[r["hr"]] = [r["n"], 0]
         ev = []                                          # 2.66.0 종류별로 따로 — PowerShell 이 많아도 계정·서비스 변경이 밀려나지 않게
-        for cond, lim in (("kind IN ('login','logoff')", 400), ("kind NOT IN ('login','logoff','powershell')", 150), ("kind='powershell'", 40)):
+        for cond, lim in (("kind IN ('login','logoff')", 400), ("kind NOT IN ('login','logoff','powershell','autoblock')", 150), ("kind='powershell'", 40)):
             ev += await self.store.q(f"SELECT * FROM win_event WHERE host=? AND ts>? AND {cond} ORDER BY ts DESC LIMIT {lim}", (host, now - hours * 3600))   # noqa: S608
         for r in ev:
             if r["kind"] == "login" and r["ip"] and not self.hub.local(r["ip"]):
@@ -409,5 +421,5 @@ class WinSec:
         for x in vip:                                    # NAT 앞(공인 IP)에서 막힌 것도 이 서버를 노린 것
             fw["remotes"] += (await self.hub.resp.host(x, min(hours, 168)))["remotes"]
         return {"host": host, "ip": " · ".join([ip, *vip]) if ip else "", "hours": hours, "from": h0 * 3600, "series": [[k * 3600, *v] for k, v in sorted(ser.items())], "attackers": atk, "users": us.most_common(15),
-                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "map": await self._geo(host, h0, okip, blk), "direct": direct,
+                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "autoblock": {"n": len(auto), "last": max(auto.values(), default=0)}, "map": await self._geo(host, h0, okip, blk, isauto), "direct": direct,
                 "open": [{**o, **tag(o["ip"])} for o in (h.get("open") or {}).values()], "last": h.get("last") or 0, "channels": dict((h.get("chan") or Counter()).most_common(20)), "firewall": fw}
