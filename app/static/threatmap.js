@@ -189,7 +189,7 @@
         ${F.slice(0, 200).map(v => `<tr><td><button class="tm-ip" data-port="${esc(v.path)}" data-conn="${esc(v.c)}" title="포트 상세 통계"><b>${esc(v.vm || v.port)}</b></button>${v.nic ? ` <small class="muted">${esc(v.nic.replace("Network adapter ", "NIC "))}</small>` : ""}${v.src === "vcenter" ? ' <span class="tm-src" title="NSX 통계를 읽지 못해 vCenter vNIC 통계로 표시">vCenter</span>' : ""}</td><td><code>${esc(v.ips.join(", ") || "-")}</code></td><td class="small">${esc(v.net)}</td>${v.ok === false && v.rx_bps == null ? '<td colspan="7" class="bad small">통계 조회 실패</td>' : `<td>${v.rx_bps == null ? "-" : bps(v.rx_bps) + "ps"}</td><td>${v.tx_bps == null ? "-" : bps(v.tx_bps) + "ps"}</td>
           <td><div class="tm-pbar stream tm-nbar"><i style="width:${(((v.rx_bps || 0) + (v.tx_bps || 0)) / mx * 100).toFixed(1)}%"></i></div></td><td>${sp(v.spark)}</td><td class="small">${v.rx_pps == null ? "-" : `${n(v.rx_pps)} / ${n(v.tx_pps)}`}</td><td class="small">${v.rx_total == null ? "-" : bytes(v.rx_total + v.tx_total)}</td><td class="small ${v.drops || v.dfw ? "warn" : ""}">${n(v.drops)} / ${n(v.dfw)}</td>`}
           <td class="small">${v.ext ? `세션 ${n(v.ext.n)} · ${esc((v.ext.own || []).map(c => `${c[0]} ${c[1]}`).slice(0, 3).join(", "))}` : ""}</td></tr>`).join("") || `<tr><td colspan="11">${vms.length ? "조건에 맞는 VM 이 없습니다" : "포트를 읽는 중"}</td></tr>`}</tbody></table></div></div>
-      <div class="tm-foot">${ready ? "" : "두 번째 조회부터 bps 표시 · "}NSX 포트 통계 1분 간격 · 수신/송신은 VM 기준(수신 = NSX Transmitted, 송신 = NSX Received) · VM 이름을 누르면 상세${F.length > 200 ? ` · 상위 200개만 표시(${n(F.length)}개)` : ""}</div>`, "tm-nsxcard");
+      <div class="tm-foot">${ready ? "" : "속도는 두 번 읽은 차이로 계산해 30초쯤 뒤 표시 · "}NSX 포트 통계 1분 간격 · 수신/송신은 VM 기준(수신 = NSX Transmitted, 송신 = NSX Received) · VM 이름을 누르면 상세${F.length > 200 ? ` · 상위 200개만 표시(${n(F.length)}개)` : ""}</div>`, "tm-nsxcard");
   }
 
   // 2.60.0 NSX 'Port Statistics' 와 같은 상세
@@ -235,7 +235,7 @@
       const kind = c.alert > c.block ? "alert" : c.block ? "block" : "allow";
       const sw = (0.6 + Math.log10(1 + tot) / Math.log10(1 + mx) * 2.8).toFixed(2);
       const dist = Math.hypot(hx - x, hy - y), mxp = (x + hx) / 2, myp = (y + hy) / 2 - Math.min(160, dist * 0.32);
-      const tip = `${cname(c.cc)} — 차단 ${n(c.block)} · 탐지 ${n(c.alert)} · 허용 ${n(c.allow)} · 출발지 ${c.ips}곳 (${c.src.map(s => ({suricata: "Suricata", filterlog: "pf", fortigate: "FortiGate", nsx: "NSX", portal: "포털"})[s] || s).join(", ")})`;
+      const tip = `${cname(c.cc)} — 차단 ${n(c.block)} · 탐지 ${n(c.alert)} · 허용 ${n(c.allow)} · 출발지 ${c.ips}곳 (${c.src.map(s => ({suricata: "Suricata", filterlog: "pf", fortigate: "FortiGate", nsx: "NSX", portal: "포털", windows: "Windows"})[s] || s).join(", ")})`;
       if (c.drawn && c.cc !== "LAN" && dist > 2) arcs += `<path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-arc ${kind}" stroke-width="${sw}" style="animation-delay:-${(i % 7) * 0.4}s"><title>${esc(tip)}</title></path>`;
       const r = (2.2 + Math.log10(1 + c.ips) * 2.2).toFixed(1);
       dots += `<g class="tm-dot ${kind}${c.drawn ? "" : " faint"}" data-cc="${c.cc}"><circle cx="${x}" cy="${y}" r="${(+r + 2.6).toFixed(1)}" class="ring"/><circle cx="${x}" cy="${y}" r="${r}"/><title>${esc(tip)}${c.drawn ? "" : ` · 임계(${mn}) 미만`}</title></g>`;
@@ -435,6 +435,7 @@
         <label><span>급증 판정(평소의 몇 배)</span><input type="number" min="1.5" step="0.5" data-k="surge_factor" value="${c.surge_factor}"></label>
         <label><span>급증 최소 건수(60분)</span><input type="number" min="1" data-k="surge_min" value="${c.surge_min}"></label>
         <label><span>침해 의심 판정 시간(공격 통과 뒤, 시간)</span><input type="number" min="1" max="168" data-k="case_hours" value="${c.case_hours}"></label>
+        <label class="wide"><span>우리 공인 IP·대역(자동으로 못 찾은 것만, 쉼표 구분)</span><input data-k="own_ips" value="${esc((c.own_ips || []).join(", "))}"></label>
         <label class="wide"><span>차단 목록에서 항상 뺄 IP·대역(쉼표 구분)</span><input data-k="allow_ips" value="${esc((c.allow_ips || []).join(", "))}"></label>
       </div><button class="btn-sm solid" data-act="save">저장</button>
       <div class="tm-geo"><b>IP → 국가 DB</b> ${g.loaded ? `${esc(g.type)} · ${g.built ? new Date(g.built * 1000).toISOString().slice(0, 10) : ""} · ${(g.size / 1048576).toFixed(1)}MB ${g.builtin ? '<span class="tm-src on">내장</span>' : '<button class="btn-sm" data-act="geo-del">지우고 내장 DB 사용</button>'}${g.error ? ` <span class="bad">올린 파일 오류: ${esc(g.error)}</span>` : ""}` : '<span class="muted">없음</span>'}
@@ -513,7 +514,7 @@
       else if (act === "feed") feedModal();
       else if (act === "save") {
         const body = {};
-        $$(".tm-form [data-k]", b).forEach(i => { const k = i.dataset.k; body[k] = k === "nsx_enabled" || k === "surge_enabled" ? i.value === "1" : i.type === "number" ? +i.value : k === "watch_sids" || k === "allow_ips" ? i.value.split(/[\s,]+/).filter(Boolean) : i.value; });
+        $$(".tm-form [data-k]", b).forEach(i => { const k = i.dataset.k; body[k] = k === "nsx_enabled" || k === "surge_enabled" ? i.value === "1" : i.type === "number" ? +i.value : k === "watch_sids" || k === "allow_ips" || k === "own_ips" ? i.value.split(/[\s,]+/).filter(Boolean) : i.value; });
         try { await A.api("PUT", "/api/security/dashboard/config", body); A.ok("저장됨", "관제 대시보드 설정"); st.edit = false; load(); } catch (err) { A.fail("저장 실패", err); }
       } else if (act === "geo-up") {
         const f = $("#tm-geofile").files[0]; if (!f) return A.fail("파일", new Error(".mmdb 파일을 고르세요"));
@@ -533,8 +534,9 @@
 
   function showTab(k) {
     $$("#drawer-sec [data-sectab]").forEach(x => x.classList.toggle("on", x.dataset.sectab === k));
-    $("#sec-dash").hidden = k !== "dash"; $("#sec-body").hidden = k !== "fg";
-    if (k === "dash") load();
+    $("#sec-dash").hidden = k !== "dash"; $("#sec-body").hidden = k !== "fg"; $("#sec-win").hidden = k !== "win"; $("#sec-dev").hidden = k !== "dev";
+    st.sectab = k;
+    if (k === "dash") load(); else if (k !== "fg") loadWorld().then(() => window.AIOPS_SECDETAIL[k]());
   }
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -542,9 +544,9 @@
     wire();
     $$("#drawer-sec [data-sectab]").forEach(x => x.addEventListener("click", () => showTab(x.dataset.sectab)));
     $("#nav-sec").addEventListener("click", () => {
-      showTab($("#sec-body").hidden ? "dash" : "fg");
+      showTab(st.sectab || "dash");
       clearInterval(st.timer);
-      st.timer = setInterval(() => { if ($("#drawer-sec").hidden) clearInterval(st.timer); else if (!$("#sec-dash").hidden) load(); }, 10000);
+      st.timer = setInterval(() => { if ($("#drawer-sec").hidden) clearInterval(st.timer); else if (!$("#sec-dash").hidden) load(); else if (["win", "dev"].includes(st.sectab) && !document.querySelector(".modal")) window.AIOPS_SECDETAIL[st.sectab](); }, 15000);
     });
     window.AIOPS_SECDASH = {load, state: st};
   });

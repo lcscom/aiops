@@ -1,0 +1,101 @@
+/* 2.61.0 보안 › Windows 로그인·침입 / FortiGate 장비 전체 — 읽기 전용 */
+(() => {
+  "use strict";
+  const A = window.AIOPS, esc = A.esc, $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const st = {host: "", hours: 168, dev: ""};
+  const n = v => Math.round(v || 0).toLocaleString();
+  const tm = t => t ? new Date(t * 1000).toLocaleString("ko-KR", {month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false}) : "-";
+  const ago = t => { if (!t) return "-"; const s = Date.now() / 1000 - t; return s < 60 ? "방금" : s < 3600 ? `${Math.round(s / 60)}분 전` : s < 86400 ? `${Math.round(s / 3600)}시간 전` : `${Math.round(s / 86400)}일 전`; };
+  const bytes = v => v >= 1e12 ? `${(v / 1e12).toFixed(1)} TB` : v >= 1e9 ? `${(v / 1e9).toFixed(1)} GB` : v >= 1e6 ? `${(v / 1e6).toFixed(1)} MB` : `${Math.round((v || 0) / 1e3)} KB`;
+  const bps = v => v == null ? "-" : v >= 1e9 ? `${(v / 1e9).toFixed(2)} Gbps` : v >= 1e6 ? `${(v / 1e6).toFixed(1)} Mbps` : v >= 1e3 ? `${(v / 1e3).toFixed(0)} Kbps` : `${Math.round(v)} bps`;
+  const cname = c => { const w = window.AIOPS_WORLD; return !c ? "" : c === "LAN" ? "내부" : w && w.n[c] ? w.n[c][0] : c; };
+  const card = (t, b, c = "") => `<section class="tm-card sd-card ${c}"><h4><span>${t}</span></h4>${b}</section>`;
+  const tile = (l, v, c = "", s = "") => `<div class="sd-tile ${c}"><small>${l}</small><b>${v}</b>${s ? `<small>${s}</small>` : ""}</div>`;
+  const table = (h, rows, empty) => `<div class="tm-scroll"><table class="tm-t"><thead><tr>${h.map(x => `<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.join("") || `<tr><td colspan="${h.length}" class="muted">${empty}</td></tr>`}</tbody></table></div>`;
+  const addr = r => `<code>${esc(r.ip || "주소 없음")}</code>${r.cc && r.cc !== "LAN" || r.own ? `<small class="tm-pt">${esc([cname(r.cc), r.own].filter(Boolean).join(" · "))}</small>` : r.cc === "LAN" ? '<small class="tm-pt">내부</small>' : ""}`;
+  const SEV = {critical: ["bad", "위험"], error: ["bad", "높음"], warning: ["warn", "주의"], info: ["", "정보"]};
+  const sev = s => `<span class="sd-sev ${(SEV[s] || SEV.info)[0]}">${(SEV[s] || SEV.info)[1]}</span>`;
+
+  function bars(series, from, hours) {
+    const w = 1000, h = 130, H = h - 18, m = new Map(series.map(p => [p[0], p])), mx = Math.max(1, ...series.map(p => p[1])), bw = w / hours; let o = "";
+    for (let i = 0; i < hours; i++) {
+      const t = from + i * 3600, p = m.get(t), x = i * bw;
+      if (new Date(t * 1000).getHours() === 0) o += `<line x1="${x}" x2="${x}" y1="0" y2="${H}" class="tm-gl"/><text x="${x + 3}" y="${h - 3}" class="tm-ax">${new Date(t * 1000).toLocaleDateString("ko-KR", {month: "numeric", day: "numeric"})}</text>`;
+      if (!p) continue;
+      const b = p[1] / mx * (H - 16);
+      o += `<g><rect x="${x.toFixed(1)}" y="${(H - b).toFixed(1)}" width="${Math.max(1, bw - .8).toFixed(1)}" height="${b.toFixed(1)}" class="tm-bb"/>${p[2] ? `<circle cx="${(x + bw / 2).toFixed(1)}" cy="6" r="4.5" class="sd-ok"/>` : ""}<title>${tm(t)} 로그인 실패 ${n(p[1])}${p[2] ? ` · 외부 로그인 성공 ${p[2]}` : ""}</title></g>`;
+    }
+    return `<svg viewBox="0 0 ${w} ${h}" class="tm-areas" role="img" aria-label="시간별 로그인 실패와 외부 로그인">${o}<text x="${w}" y="${h - 3}" class="tm-ax" text-anchor="end">최대 ${n(mx)}/시간</text></svg><div class="small muted"><i class="sd-lg bb"></i>로그인 실패 <i class="sd-lg ok"></i>외부에서 로그인 성공</div>`;
+  }
+
+  // ---------------------------------------------------------------- Windows
+  async function loadWin() {
+    const box = $("#sec-win"); let o;
+    try { o = await A.api("GET", "/api/security/windows", undefined, {background: true}); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (!o.hosts.some(h => h.host === st.host)) st.host = (o.hosts[0] || {}).host || "";
+    let d = null; if (st.host) try { d = await A.api("GET", `/api/security/windows/host?host=${encodeURIComponent(st.host)}&hours=${st.hours}`, undefined, {background: true}); } catch (e) { A.fail("Windows 상세", e); }
+    const miss = o.public_vms, tops = $$(".tm-scroll", box).map(x => x.scrollTop);
+    box.innerHTML = `${miss.length ? card(`공인 IP 를 쓰는데 로그가 오지 않는 VM ${miss.length}대`, `<p class="small">로그인·침입 여부는 <b>VM 안의 이벤트 로그</b>에만 있습니다. 아래 명령을 그 VM 의 관리자 PowerShell 에서 한 번 실행하면 최근 7일 기록부터 보입니다.</p>
+        ${table(["VM", "공인 IP", "운영체제", ""], miss.map(v => `<tr><td><b>${esc(v.vm)}</b></td><td><code>${esc(v.ips.join(", "))}</code></td><td>${esc(v.os)}</td><td>${v.windows ? `<button class="btn-sm solid" data-inst="${esc(v.vm)}">설치 명령</button>` : '<span class="muted small">Linux 는 VM·서버 에이전트에서 등록</span>'}</td></tr>`), "")}`) : ""}
+      ${!o.hosts.length ? card("Windows 로그인·침입", `<div class="tm-empty tall">아직 이벤트 로그를 보내는 Windows 서버가 없습니다<small><button class="btn-sm solid" data-inst="">Windows 서버 등록</button></small></div>`) : `
+      <div class="sd-hosts">${o.hosts.map(h => `<button data-wh="${esc(h.host)}" class="${h.host === st.host ? "on" : ""} ${h.crit24 ? "bad" : h.err24 || h.fail24 > 50 ? "warn" : ""}"><b>${esc(h.host)}</b><small>${esc(h.ip || "")}</small><small>실패 ${n(h.fail24)} · 공격 IP ${n(h.ips24)} · 로그인 ${n(h.ok24)}</small><small>${h.last ? `수신 ${ago(h.last)}` : '<span class="bad">수신 없음</span>'}</small></button>`).join("")}<button data-inst="" class="add">+ 서버 추가</button></div>
+      ${d ? host(d, o.hosts.find(h => h.host === st.host)) : ""}`}`;
+    $$(".tm-scroll", box).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
+  }
+  function host(d, h) {
+    const ext = d.logins.filter(r => r.kind === "login" && r.ext), day = Date.now() / 1000 - 86400, took = d.attackers.filter(a => a.ok && a.ext && a.n >= 3), crit = [...d.logins, ...d.events].filter(r => r.sev === "critical");
+    const verdict = took.length || crit.length ? ["bad", "침입 의심", took.length ? `실패를 반복한 ${took.length}개 IP 가 로그인에 성공했습니다. 본인 접속인지 먼저 확인하세요.` : `위험 이벤트 ${crit.length}건: ${crit[0].msg}`]
+      : ext.length ? ["warn", "외부 로그인 있음", `${d.hours / 24}일 동안 외부 주소에서 ${ext.length}번 로그인했습니다. 아는 주소인지 확인하세요.`]
+      : d.attackers.some(a => a.ext) ? ["warn", "공격 시도만 있음", "외부에서 로그인을 시도했지만 성공 기록은 없습니다."] : ["ok", "이상 없음", "외부 로그인 시도와 성공 기록이 없습니다."];
+    const fw = d.firewall, fwin = fw ? fw.remotes.filter(r => r.dir === "in") : [], fwout = fw ? fw.remotes.filter(r => r.dir === "out") : [];
+    return `<div class="sd-verdict ${verdict[0]}"><b>${verdict[1]}</b><span>${esc(verdict[2])}</span><span class="gap"></span><div class="inv-chips">${[[24, "24시간"], [168, "7일"], [840, "35일"]].map(([v, l]) => `<button data-wd="${v}" class="${st.hours === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+      <div class="sd-tiles">${tile("지금 접속 중(RDP)", n(d.open.length), d.open.some(o => o.ext) ? "warn" : "", d.open.map(o => esc(o.user)).join(", "))}${tile("외부 로그인 성공", n(ext.length), ext.length ? "warn" : "", ext[0] ? `마지막 ${tm(ext[0].ts)}` : "")}${tile("로그인 실패(24시간)", n(h.fail24), h.fail24 > 100 ? "bad" : "", `공격 IP ${n(h.ips24)}개`)}
+        ${tile("계정·서비스·로그 변경", n(d.events.length), d.events.some(e => ["critical", "error"].includes(e.sev)) ? "bad" : "", d.events[0] ? tm(d.events[0].ts) : "")}${tile("방화벽에서 막은 접속", fw ? n(fwin.reduce((a, r) => a + r.block, 0)) : "-", "", d.ip ? esc(d.ip) : "VM IP 를 찾지 못함")}</div>
+      ${card(`시간별 로그인 시도 <small>${esc(d.host)}</small>`, bars(d.series, d.from, d.hours))}
+      <div class="sd-two">${card("누가 들어왔나", `${d.open.length ? `<p class="small">접속 중: ${d.open.map(o => `<b>${esc(o.user)}</b> ${esc(o.ip || "콘솔")}${o.own ? `(${esc(o.own)})` : ""} ${tm(o.since)}부터`).join(" · ")}</p>` : ""}${table(["시각", "계정", "접속한 주소", "방식", ""], d.logins.map(r => `<tr class="${r.sev === "critical" ? "sd-hot" : ""}"><td>${tm(r.ts)}</td><td><b>${esc(r.user)}</b></td><td>${r.ip ? addr(r) : '<span class="muted">콘솔·로컬</span>'}</td><td class="small wrap">${esc(r.msg)}</td><td>${r.kind === "logoff" ? '<span class="muted">종료</span>' : sev(r.sev)}</td></tr>`), "이 기간 로그인 기록 없음")}`)}
+      ${card("누가 공격했나", table(["공격 주소", "실패", "시도한 계정", "마지막", "결과"], d.attackers.map(a => `<tr class="${a.ok && a.ext && a.n >= 3 ? "sd-hot" : ""}"><td>${addr(a)}</td><td><b>${n(a.n)}</b></td><td class="small wrap">${esc(a.users.slice(0, 5).join(", ") || "-")}${a.nusers > 5 ? ` 외 ${a.nusers - 5}` : ""}</td><td class="small">${tm(a.last)}</td><td>${a.ok && a.ext ? '<b class="bad">성공함</b>' : a.blocked ? "차단 승인됨" : a.ext && A.can("settings") ? `<button class="btn-sm" data-wblk="${esc(a.ip)}">차단 승인</button>` : "실패만"}</td></tr>`), "로그인 실패 없음"))}</div>
+      <div class="sd-two">${card("계정·서비스·보안 변경", table(["시각", "내용", "작업자", ""], d.events.map(r => `<tr class="${r.sev === "critical" ? "sd-hot" : ""}"><td>${tm(r.ts)}</td><td class="wrap">${esc(r.msg)}</td><td>${esc(r.user || "-")}</td><td>${sev(r.sev)}</td></tr>`), "이 기간 변경 없음"))}
+      ${card("방화벽·IPS 가 본 이 서버", fw ? `${fwout.length ? `<p class="tm-geo-warn">이 서버에서 밖으로 나가는 통신이 탐지됐습니다: ${fwout.slice(0, 3).map(r => esc(r.ip)).join(", ")}</p>` : ""}${table(["상대", "방향", "차단", "통과", "포트", "서명"], fw.remotes.map(r => `<tr><td><code>${esc(r.ip)}</code> <small>${esc(cname(r.cc))}</small></td><td>${r.dir === "out" ? '<b class="bad">나감</b>' : "들어옴"}</td><td>${n(r.block)}</td><td class="${r.alert ? "bad" : ""}">${n(r.alert)}</td><td class="small">${esc(r.ports.slice(0, 6).join(", "))}</td><td class="small wrap">${esc(r.sig || "")}</td></tr>`), "차단·탐지 기록 없음")}` : '<p class="muted small">에이전트의 컴퓨터 이름과 같은 VM 을 vCenter 에서 찾지 못해 방화벽 기록과 연결하지 못했습니다.</p>')}</div>
+      <details class="tm-cfg"><summary><b>수신 중인 로그</b> <span class="small muted">${Object.keys(d.channels).length}종 · 마지막 ${ago(d.last)}</span></summary><p class="small">${Object.entries(d.channels).map(([k, v]) => `${esc(k)} ${n(v)}`).join(" · ") || "서버 재시작 뒤 아직 없음"}</p>
+        ${d.users.length ? `<p class="small"><b>많이 시도된 계정</b> ${d.users.map(u => esc(u[0])).join(", ")} — 실제로 있는 이름이면 바꾸거나 원격 로그인을 막으세요.</p>` : ""}</details>`;
+  }
+  async function install(vm) {
+    let r; try { r = await A.api("POST", "/api/agents/enroll", {kind: "vm", role: "public", days: 365, public: true}); } catch (e) { return A.fail("설치 명령", e); }
+    A.modal({title: `Windows 에이전트 설치${vm ? ` — ${vm}` : ""}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text">대상 VM 에서 <b>관리자 PowerShell</b> 을 열고 붙여 넣으세요. 이벤트 로그만 읽어 보내며 Windows 설정은 바꾸지 않습니다. 이미 설치된 서버에 다시 실행하면 새 설정으로 갱신됩니다.</p>
+      <pre class="tm-cli">${esc(r.windows)}</pre><p class="small">· 이 VM 에서 <code>${esc(r.server)}</code> 로 접속할 수 있어야 합니다. 공인망에만 있는 VM 이면 내부 경로나 방화벽 허용이 필요합니다.<br>· 토큰은 이 화면에서만 보이며 로그 전송만 할 수 있습니다.${/krvcf|cloudflare/i.test(r.server) ? '<br><b class="bad">· 지금 외부 이름으로 접속해 명령에 외부 주소가 들어갔습니다. 로그 전송은 외부 이름에서 막혀 있으니, 포털을 내부 주소로 열어 다시 만드세요.</b>' : ""}</p>`});
+  }
+
+  // ---------------------------------------------------------------- FortiGate 장비 전체
+  async function loadDev() {
+    const box = $("#sec-dev"); let d;
+    try { d = await A.api("GET", `/api/security/fortigate/device?name=${encodeURIComponent(st.dev)}`, undefined, {background: true}); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    const S = d.state, up = S.boot ? (Date.now() / 1000 - S.boot) / 86400 : 0, L = {ips: "IPS", antivirus: "안티바이러스", appctrl: "앱 제어", web_filtering: "웹 필터", industrial_db: "산업용 DB", botnet_ip: "봇넷 IP", outbreak_prevention: "신종 악성코드"}, LS = {licensed: "정상", no_license: "없음", expired: "만료"};
+    const tops = $$(".tm-scroll", box).map(x => x.scrollTop), temp = d.temps.length ? Math.max(...d.temps.map(t => t.c)) : null, miss = d.items.filter(i => !i.ok), used = d.ifaces.filter(i => i.link || i.ip);
+    box.innerHTML = `<div class="sd-dev"><div><h3>${esc(d.model || "FortiGate")} <small>${esc(d.name)}</small></h3><p>FortiOS <b>${esc(d.version)}</b> build ${esc(d.build)} · 일련번호 <code>${esc(d.serial)}</code>${up ? ` · 가동 ${up >= 1 ? `${Math.floor(up)}일` : `${Math.round(up * 24)}시간`}(${tm(S.boot)}부터)` : ""}${d.ha.length > 1 ? ` · 이중화 ${d.ha.length}대` : " · 단독"}</p></div>
+        ${d.names.length > 1 ? `<select class="tm-sel" data-devsel>${d.names.map(x => `<option ${x === d.name ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>` : ""}</div>
+      <div class="sd-tiles">${tile("CPU", d.cpu != null ? `${Math.round(d.cpu)}%` : "-", d.cpu >= 80 ? "bad" : "", d.cores.length ? `${d.cores.length}코어` : "")}${tile("메모리", d.mem != null ? `${Math.round(d.mem)}%` : "-", d.mem >= 80 ? "bad" : "")}${tile("세션", n(d.session), "", d.setuprate != null ? `초당 신규 ${n(d.setuprate)}` : "")}
+        ${tile("온도", temp != null ? `${temp.toFixed(0)}°C` : "-", temp >= 85 ? "bad" : "")}${tile("로그 디스크", d.logdisk.total ? `${Math.round(d.logdisk.used / d.logdisk.total * 100)}%` : "-", "", d.logdisk.total ? bytes(d.logdisk.total) : "없음")}${tile("연결된 장비", n(d.arp != null ? d.arp : d.dhcp.length), "", d.dhcp.length ? `DHCP ${d.dhcp.length}` : "ARP")}${tile("허용 정책", n(d.policies.filter(p => p.action === "accept").length), "", `전체 ${n(d.npolicies)}`)}${tile("VPN", `${n(d.sslvpn || 0)}명`, "", d.ipsec.length ? `IPsec ${d.ipsec.filter(i => i.up).length}/${d.ipsec.length}` : "IPsec 없음")}</div>
+      ${card(`확인할 것 ${d.risks.length}`, d.risks.length ? `<div class="sd-risks">${d.risks.map(r => `<div class="${r.level}"><span class="sd-sev ${r.level === "bad" ? "bad" : r.level === "warn" ? "warn" : ""}">${{bad: "위험", warn: "주의", info: "참고"}[r.level]}</span><div><b>${esc(r.title)}</b><small>${esc(r.why)}</small></div></div>`).join("")}</div>` : '<p class="muted">읽은 설정에서 문제를 찾지 못했습니다.</p>')}
+      <div class="sd-two">${card(`공인 IP 연결(VIP) ${d.vips.length}`, table(["공인 IP", "내부 서버", "포트", "이름"], d.vips.map(v => `<tr class="${v.off ? "muted" : ""}"><td><code>${esc(v.ext)}</code></td><td>${v.vm ? `<b>${esc(v.vm)}</b> ` : ""}<code>${esc(v.map)}</code></td><td>${v.port ? `${esc(v.proto)} ${esc(v.port)}${v.mport && String(v.mport) !== String(v.port) ? ` → ${esc(v.mport)}` : ""}` : "전체"}</td><td class="small">${esc(v.name)}${v.off ? " (꺼짐)" : ""}</td></tr>`), "VIP 없음"))}
+      ${card(`인터페이스 ${used.length}`, table(["이름", "IP", "역할", "관리 허용", "수신", "송신", "상태"], used.map(i => `<tr><td><b>${esc(i.name)}</b>${i.name === d.wan ? ' <span class="tm-src on">WAN</span>' : ""}<small class="tm-pt">${esc([i.alias, i.desc, i.vlan ? `VLAN ${i.vlan}` : ""].filter(Boolean).join(" · "))}</small></td><td><code>${esc(i.ip)}</code></td><td class="small">${esc(i.role || "-")}</td><td class="small wrap">${esc((i.access || []).join(", ") || "-")}</td><td>${bps(i.in)}</td><td>${bps(i.out)}</td><td class="${i.link ? "" : "bad"}">${i.link ? (i.speed ? (i.speed >= 1000 ? i.speed / 1000 + "G" : i.speed + "M") : "연결") : "끊김"}</td></tr>`), "정보 없음"))}</div>
+      <div class="sd-two">${card("라이선스·시그니처", table(["항목", "상태", "버전", "갱신", "만료"], Object.entries(d.license).map(([k, v]) => `<tr><td>${esc(L[k] || k)}</td><td class="${v.status === "licensed" ? "" : "bad"}">${esc(LS[v.status] || v.status || "-")}</td><td>${esc(v.version || "-")}</td><td class="small">${v.updated > 1e9 ? tm(v.updated) : "-"}</td><td class="small">${v.expires > 1e9 ? new Date(v.expires * 1000).toLocaleDateString("ko-KR") : "-"}</td></tr>`), "정보 없음"))}
+      ${card(`관리자 ${d.admins.length}`, `${table(["계정", "권한", "신뢰 호스트", "2단계 인증"], d.admins.map(a => `<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.profile)}</td><td class="${a.trusted ? "" : "warn"}">${a.trusted ? "제한됨" : "제한 없음"}</td><td class="${a.mfa ? "" : "warn"}">${a.mfa ? "켜짐" : "꺼짐"}</td></tr>`), "정보 없음(관리자 읽기 권한 필요)")}
+        <p class="small">설정 백업 ${d.cfgrev.last ? `${tm(d.cfgrev.last)} · ${d.cfgrev.n}개` : "기록 없음"} · 기본 차단 로그 ${{enable: "켜짐", disable: '<b class="bad">꺼짐</b>'}[d.log_setting["fwpolicy-implicit-log"]] || "-"} · syslog ${d.syslog.status === "enable" ? esc(d.syslog.server) : "꺼짐"}${d.firmware.length ? ` · 제공 펌웨어 ${esc(d.firmware.slice(-4).join(", "))}` : ""}</p>`)}</div>
+      <div class="sd-two">${card(`정책 ${d.policies.length}`, table(["번호·이름", "경로", "동작", "보안", "전송량", "적중"], d.policies.map(p => `<tr><td><code>${p.id}</code> ${esc(p.name || "")}</td><td class="small">${esc(p.src || "")}${p.dst ? " → " + esc(p.dst) : ""}</td><td>${{accept: "허용", deny: "차단"}[p.action] || esc(p.action || "-")}${p.status === "disable" ? "(꺼짐)" : ""}</td><td class="small">${[p.ips && "IPS", p.av && "AV", p.group].filter(Boolean).map(esc).join("·") || (p.action === "accept" ? '<span class="warn">없음</span>' : "-")}</td><td>${bytes(p.bytes)}</td><td>${n(p.hits)}</td></tr>`), "정보 없음"))}
+      ${card(`경로 ${d.routes.length}`, table(["대상", "다음 경로", "인터페이스", "종류"], d.routes.slice(0, 100).map(r => `<tr><td><code>${esc(r.net)}</code></td><td><code>${esc(r.gw || "-")}</code></td><td>${esc(r.iface)}</td><td class="small">${esc(r.type || "")}</td></tr>`), "정보 없음"))}</div>
+      ${d.dhcp.length ? card(`DHCP 로 붙은 장비 ${d.dhcp.length}`, table(["이름", "IP", "MAC", "인터페이스"], d.dhcp.map(x => `<tr><td>${esc(x.host || "-")}</td><td><code>${esc(x.ip)}</code></td><td><code>${esc(x.mac)}</code></td><td>${esc(x.iface)}</td></tr>`), "")) : ""}
+      ${miss.length ? `<details class="tm-items"><summary>가져오지 못한 항목 ${miss.length}개 / ${d.items.length}</summary>${miss.map(i => `<div><b>${esc(i.label)}</b> ${esc(i.why)}</div>`).join("")}</details>` : ""}<p class="small muted">설정 항목은 10분~6시간마다, 상태는 폴링마다 갱신 · 마지막 ${ago(d.ts)} · 읽기 전용</p>`;
+    $$(".tm-scroll", box).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const w = $("#sec-win"), v = $("#sec-dev"); if (!w) return;
+    w.addEventListener("click", async e => {
+      const h = e.target.closest("[data-wh]"), t = e.target.closest("[data-wd]"), i = e.target.closest("[data-inst]"), b = e.target.closest("[data-wblk]");
+      if (h) { st.host = h.dataset.wh; loadWin(); } else if (t) { st.hours = +t.dataset.wd; loadWin(); } else if (i) install(i.dataset.inst);
+      else if (b) { try { const r = await A.api("POST", "/api/security/threats/block", {ips: [b.dataset.wblk], days: 30, note: `Windows 로그인 공격 — ${st.host}`}); const sk = Object.values(r.skipped)[0]; sk ? A.fail("승인하지 않음", new Error(sk)) : A.ok("차단 승인", "방화벽 피드를 연결했다면 방화벽이 다음에 읽을 때 적용됩니다"); loadWin(); } catch (x) { A.fail("승인 실패", x); } }
+    });
+    v.addEventListener("change", e => { if (e.target.matches("[data-devsel]")) { st.dev = e.target.value; loadDev(); } });
+    window.AIOPS_SECDETAIL = {win: loadWin, dev: loadDev};
+  });
+})();

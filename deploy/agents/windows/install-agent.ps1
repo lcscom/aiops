@@ -28,6 +28,7 @@ param(
     [string]$DataDir = "$env:ProgramData\fluent-bit",
     [string]$Buffer = '1G',
     [switch]$NoSecurityLog,
+    [switch]$PublicServer,     # 2.61.0 인터넷에 열린 서버: 네트워크 로그온 성공까지 + 기존 로그부터 읽음(서버는 최근 7일만 집계)
     [switch]$UseProxy          # 기본: AIOps 서버 접속은 시스템(IE) 프록시를 거치지 않음(내부 주소 가로채기 방지)
 )
 $ErrorActionPreference = 'Stop'
@@ -132,6 +133,9 @@ foreach ($f in $Files) {
 "@
 }
 $sec = ''
+$existing = if ($PublicServer) { 'true' } else { 'false' }
+$types = @('2', '7', '10', '11') + $(if ($PublicServer) { '3' } else { @() })
+$logonQ = "*[System[(EventID=4647)]] or *[System[(EventID=4624)] and EventData[" + (($types | ForEach-Object { "Data[@Name='LogonType']='$_'" }) -join ' or ') + "]]"
 if (-not $NoSecurityLog) {
     $sec = @"
 
@@ -141,10 +145,43 @@ if (-not $NoSecurityLog) {
     Name              winevtlog
     Tag               win.sec
     Channels          Security
-    Event_Query       *[System[(EventID=4625 or EventID=4740 or EventID=4771 or EventID=4776 or EventID=4720 or EventID=4722 or EventID=4725 or EventID=4726 or EventID=4728 or EventID=4732 or EventID=4756 or EventID=4767 or EventID=4719 or EventID=1102)]]
+    Event_Query       *[System[(EventID=4625 or EventID=4740 or EventID=4771 or EventID=4776 or EventID=4720 or EventID=4722 or EventID=4725 or EventID=4726 or EventID=4728 or EventID=4732 or EventID=4756 or EventID=4767 or EventID=4719 or EventID=4697 or EventID=4698 or EventID=1102)]]
     Interval_Sec      1
     DB                $(& $fwd "$DataDir\winevtlog-sec.sqlite")
-    Read_Existing_Events false
+    Read_Existing_Events $existing
+    storage.type      filesystem
+
+# Logon success/logoff (2.61.0): interactive, unlock, RDP, cached; network(type 3) only with -PublicServer
+[INPUT]
+    Name              winevtlog
+    Tag               win.logon
+    Channels          Security
+    Event_Query       $logonQ
+    Interval_Sec      1
+    DB                $(& $fwd "$DataDir\winevtlog-logon.sqlite")
+    Read_Existing_Events $existing
+    storage.type      filesystem
+
+[INPUT]
+    Name              winevtlog
+    Tag               win.rdp
+    Channels          Microsoft-Windows-TerminalServices-LocalSessionManager/Operational,Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational
+    Event_Query       *[System[(EventID=21 or EventID=23 or EventID=24 or EventID=25 or EventID=140)]]
+    Interval_Sec      1
+    DB                $(& $fwd "$DataDir\winevtlog-rdp.sqlite")
+    Read_Existing_Events $existing
+    Ignore_Missing_Channels true
+    storage.type      filesystem
+
+[INPUT]
+    Name              winevtlog
+    Tag               win.guard
+    Channels          Microsoft-Windows-Windows Defender/Operational,Microsoft-Windows-PowerShell/Operational
+    Event_Query       *[System[(EventID=1116 or EventID=1117 or EventID=5001 or (EventID=4104 and Level=3))]]
+    Interval_Sec      1
+    DB                $(& $fwd "$DataDir\winevtlog-guard.sqlite")
+    Read_Existing_Events $existing
+    Ignore_Missing_Channels true
     storage.type      filesystem
 "@
 }

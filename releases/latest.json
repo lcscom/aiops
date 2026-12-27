@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.60.0",
- "created": "2026-12-27T22:21:08+0900",
- "sha256": "1a1ccae9d6a2f91483a91408088aaf78e9ee21156d7ef445f6b1ab2e853acf51",
- "size": 66525486,
+ "version": "2.61.0",
+ "created": "2026-12-27T22:32:03+0900",
+ "sha256": "062a0359ae7e80a1b8200fa77e2cd8f10ee7289f98762f6faa1ef65186b5d2de",
+ "size": 66550830,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.60.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.61.0.tgz.part00",
    "size": 26214400,
-   "sha256": "e5e5f57771dfde9119b808dd1ce97928519e271938342f6a0c2e23479da15640"
+   "sha256": "12f6fab171ff3b6c198bac216bef831aaad0763d151db9da1a2905d34bb0dff9"
   },
   {
-   "name": "vcf-aiops-patch-2.60.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.61.0.tgz.part01",
    "size": 26214400,
-   "sha256": "ac717d874e2aed97f0c286cdb0057ba424643391f6ef6e5cdf5b562d7749fda2"
+   "sha256": "c3021a1139c99ae7d40fc87364613caa350ba6375095d55e352c726ec6c53004"
   },
   {
-   "name": "vcf-aiops-patch-2.60.0.tgz.part02",
-   "size": 14096686,
-   "sha256": "170be63cd221e65f891d9d1ede7fa567fb27d966379dfabcc83e4880e6cbbc88"
+   "name": "vcf-aiops-patch-2.61.0.tgz.part02",
+   "size": 14122030,
+   "sha256": "809a728d98628b5f261a82d6e478e863b26947f3dcb8e6235ea25dfdc6535dc2"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.61.0",
+   "title": "Windows 로그인·침입 관제·FortiGate 장비 전체·NSX 속도 표시 수정"
+  },
   {
    "version": "2.60.0",
    "title": "외부 IP 사업자 판별(Cloudflare·AWS·Azure…)·NSX 포트 통계 HTTP 400 대응·포트 상세"
@@ -99,10 +103,6 @@
   {
    "version": "2.45.0",
    "title": "AIOps 인사이트: 원인 추정 · 직전 변경 · 전조 학습 · 피드백 학습"
-  },
-  {
-   "version": "2.44.0",
-   "title": "비용 절감 찾기 · AI 변경 사전 검토(실무자용 두 메뉴)"
   }
  ]
 }

@@ -55,6 +55,7 @@ DEFAULTS: dict[str, Any] = {
     "nsx_enabled": True,
     # 2.56.0
     "history_days": 7,             # 공격 IP·표적 이력 보관(나라·서명 합계는 35일)
+    "own_ips": [],                 # 2.61.0 우리 공인 IP·대역(자동: 방화벽 인터페이스·VIP, vCenter 게스트 IP)
     "allow_ips": [],               # 차단 목록에서 항상 뺄 IP·대역(협력사·모니터링 등)
     "surge_enabled": True,         # 급증 경보 — 최근 60분이 평소 시간당 중앙값의 surge_factor 배 이상
     "surge_factor": 3.0,
@@ -68,6 +69,13 @@ REASONS = [("rules", "서명 직접 차단", ("rules", "threshold_detection_filt
 FG_THREAT = ("ips", "anomaly", "virus")
 
 
+def ip_in(ip: str, net) -> bool:
+    try:
+        return ipaddress.ip_address(ip) in net
+    except ValueError:
+        return False
+
+
 def fg_blocked(r: dict) -> bool:
     """FortiGate UTM 동작 → 차단 여부. detected·pass·monitored 등은 통과"""
     return str(r.get("action", "")).lower() in ("dropped", "drop", "blocked", "block", "reset", "reset_client", "reset_server", "deny", "clear_session", "drop_session", "quarantine")
@@ -78,7 +86,7 @@ def fg_sev(r: dict) -> int:
 
 
 KIND_IDX = {"block": 0, "alert": 1, "allow": 2}
-SRC_LABEL = {"suricata": "Suricata", "filterlog": "pf 방화벽", "fortigate": "FortiGate", "nsx": "NSX IDS/IPS", "portal": "포털 로그인"}
+SRC_LABEL = {"windows": "Windows 로그인", "suricata": "Suricata", "filterlog": "pf 방화벽", "fortigate": "FortiGate", "nsx": "NSX IDS/IPS", "portal": "포털 로그인"}
 IP_CAP_MIN, IP_CAP_HOUR = 2000, 4000
 
 
@@ -159,6 +167,11 @@ class ThreatHub:
         from .threathist import ThreatHistory
         self.hist = ThreatHistory(self)                      # 2.56.0 이력·상세·표적·급증·차단 목록
         from .threatresp import ThreatResponse
+        self.own: set[str] = set()                           # 2.61.0 우리가 쓰는 공인 IP
+        self._own_at = 0.0
+        from .winsec import WinSec
+        self.win = WinSec(self)
+        self._win_loaded = False
         self.resp = ThreatResponse(self, feed)               # 2.58.0 침해 의심·승인 차단·방화벽 피드
 
     def configure(self, cfg: dict) -> None:
@@ -188,6 +201,16 @@ class ThreatHub:
             except ValueError:
                 continue
         self.allow_nets = nets[:500]
+        ow = c.get("own_ips") or []
+        self.own_nets = []
+        for x in (ow.replace(",", " ").split() if isinstance(ow, str) else ow):
+            try:
+                n = ipaddress.ip_network(str(x).strip(), strict=False)
+            except ValueError:
+                continue
+            if n.prefixlen >= (16 if n.version == 4 else 32):
+                self.own_nets.append(n)
+        c["own_ips"] = [str(n) for n in self.own_nets[:200]]
         c["allow_ips"] = [str(n) for n in self.allow_nets]
         self.cfg = c
 
@@ -283,7 +306,14 @@ class ThreatHub:
                 self._roll(now)
                 if any(getattr(c, "demo", False) for c in getattr(self.e, "connectors", [])):
                     self.demo_tick(now)
+                self._refresh_own(now)
+                if not self._win_loaded:
+                    self._win_loaded = True
+                    await self.win.load()
                 self._forti_flows(now)
+                for c in getattr(self.e, "connectors", []):
+                    if getattr(c, "type", "") == "nsx" and getattr(c, "enabled", True) and hasattr(c, "tick_ports"):
+                        c.tick_ports()
                 await self.nsx_fallback(now)
                 await self.hist.tick(now)
                 if self.cfg["nsx_enabled"] and now - last_nsx >= self.cfg["nsx_interval"]:
@@ -308,12 +338,58 @@ class ThreatHub:
             return ev
         return self._eve(ev, j)
 
+    def local(self, ip: str) -> bool:
+        """우리 쪽 주소인가 — 사설 대역 또는 우리가 쓰는 공인 IP"""
+        return internal(ip) or ip in self.own or any(ip_in(ip, n) for n in self.own_nets)
+
     def _remote(self, s: str, d: str) -> str:
-        if s and not internal(s):
+        if s and not self.local(s):
             return s
-        if d and not internal(d):
+        if d and not self.local(d):
             return d
         return s or d
+
+    def _refresh_own(self, now: float) -> None:
+        if now - self._own_at < 60:
+            return
+        self._own_at = now
+        own = {ip for ip in self.hist.vm_index() if not internal(ip)}
+        for c in getattr(self.e, "connectors", []):
+            if getattr(c, "type", "") == "fortigate":
+                w = getattr(c, "fw", None) or {}
+                own |= {x["ip"] for x in (w.get("ifaces") or {}).values() if x.get("ip")}
+                own |= {v["ext"] for v in w.get("vips") or [] if v.get("ext")}
+        self.own = {ip for ip in own if ip and not internal(ip)}
+        for c in getattr(self.e, "connectors", []):
+            if getattr(c, "type", "") == "fortigate" and hasattr(c, "own"):
+                c.own = self.own
+
+    def host_ip(self, host: str) -> str:
+        """에이전트 호스트 이름 → 대표 IP(공인 우선). VM 이름·게스트 호스트 이름으로 찾음"""
+        k = host.split(".")[0].lower()
+        ips = []
+        for c in getattr(self.e, "connectors", []):
+            if getattr(c, "type", "") == "vcenter":
+                for name, v in ((getattr(c, "topology", None) or {}).get("vms") or {}).items():
+                    if k in (name.split(".")[0].lower(), str(v.get("hostname") or "").split(".")[0].lower()):
+                        ips += [i for i in v.get("ips") or [] if i.count(".") == 3]
+        return next((i for i in ips if not internal(i)), ips[0] if ips else "")
+
+    def vip_of(self, ip: str) -> list[str]:
+        """내부 IP → FortiGate VIP 의 공인 IP(NAT 로 공개된 서버)"""
+        return [v["ext"] for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "fortigate" for v in (getattr(c, "fw", None) or {}).get("vips") or []
+                if not v.get("off") and ip and ip in v["map"].replace("-", ",").replace(" ", "").split(",")]
+
+    def public_vms(self) -> list[dict[str, Any]]:
+        out = []
+        for c in getattr(self.e, "connectors", []):
+            if getattr(c, "type", "") == "vcenter":
+                for name, v in ((getattr(c, "topology", None) or {}).get("vms") or {}).items():
+                    p = [i for i in v.get("ips") or [] if i.count(".") == 3 and not internal(i)]
+                    p += [x for i in v.get("ips") or [] for x in self.vip_of(i) if x not in p]
+                    if p:
+                        out.append({"vm": name, "ips": p, "os": v.get("os", ""), "hostname": v.get("hostname", ""), "windows": "windows" in str(v.get("os", "")).lower(), "vcenter": c.name})
+        return sorted(out, key=lambda x: (not x["windows"], x["vm"]))[:100]
 
     def _filterlog(self, ev: LogEvent, r: dict) -> LogEvent | None:
         host = ev.host or ev.attrs.get("peer", "firewall")
@@ -756,7 +832,7 @@ class ThreatHub:
 
     async def nsx_fallback(self, now: float) -> None:
         """2.60.0 NSX 포트 통계가 안 되는 동안 같은 vNIC(MAC)의 vCenter 실시간 통계를 빌려 줌"""
-        ps = [c.ports for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "nsx" and getattr(c, "ports", None) and c.ports.failed]
+        ps = [c.ports for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "nsx" and getattr(c, "ports", None) and (c.ports.failed or not c.ports.vm_series)]
         sg = getattr(self.e, "segtraffic", None)
         if not ps or not sg or not sg.vcenters() or now - getattr(self, "_fb_at", 0) < 60 or getattr(self, "_fb_busy", False):
             return

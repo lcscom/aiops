@@ -82,7 +82,7 @@ class ThreatResponse:
     # ---------------------------------------------------------------- 침해 의심
     def observe(self, remote: str, local: str, inbound: bool, blocked: bool, sig: str, sid: int, sev: int, port: Any = "") -> None:
         """IDS 탐지 1건(suricata·nsx). remote 는 외부 IP, local 은 내부 IP"""
-        if sev > 2 or not internal(local) or not valid_ip(local) or internal(remote):
+        if sev > 2 or not self.hub.local(local) or not valid_ip(local) or self.hub.local(remote):
             return
         now = time.time()
         if inbound:
@@ -186,7 +186,7 @@ class ThreatResponse:
         return {r["ip"] for r in await self.store.q("SELECT ip FROM threat_trust")} | set(self.hub.hist.p_trust)
 
     def _why(self, ip: str, trust: set[str]) -> str:
-        return "invalid" if not valid_ip(ip) else "internal" if internal(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else "shared" if self.hub.owner.shared(ip) else ""
+        return "invalid" if not valid_ip(ip) else "internal" if self.hub.local(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else "shared" if self.hub.owner.shared(ip) else ""
 
     async def block(self, ips: list[str], days: int, note: str, by: str) -> dict[str, Any]:
         trust, now, ok, skipped = await self._trust(), time.time(), [], {}

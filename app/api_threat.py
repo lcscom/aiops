@@ -48,6 +48,29 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
                                 "ips": [], "sensors": [], "vms": None, "cve": None} for r in await HUB.hist.signatures(int(time.time() // 3600) - days * 24 + 1)]
         return s
 
+    @r.get("/api/security/windows")
+    async def win_overview():
+        return await HUB.win.overview()
+
+    @r.get("/api/security/windows/host")
+    async def win_host(host: str, hours: int = 168):
+        if host not in {h["host"] for h in (await HUB.win.overview())["hosts"]}:
+            raise HTTPException(404, "로그를 받은 적 없는 서버입니다")
+        return await HUB.win.detail(host, max(1, min(840, hours)))
+
+    @r.get("/api/security/fortigate/device")
+    async def forti_device(name: str = ""):
+        """2.61.0 FortiGate 장비 전체 요약(설정·상태·점검)"""
+        cs = [c for c in HUB.e.connectors if getattr(c, "type", "") == "fortigate" and hasattr(c, "device") and c.status]
+        c = next((c for c in cs if name in (c.name, c.status.get("hostname"))), cs[0] if cs else None)
+        if not c:
+            raise HTTPException(404, "상태를 읽은 FortiGate 가 없습니다")
+        inv = HUB.hist.vm_index()
+        d = c.device()
+        for v in d["vips"]:
+            v["vm"] = (inv.get(v["map"].split("-")[0].split(",")[0].strip()) or inv.get(v["ext"]) or {}).get("vm", "")
+        return {**d, "names": [x.status.get("hostname") or x.name for x in cs]}
+
     @r.get("/api/security/nsx/port")
     async def nsx_port(connector: str, path: str):
         """2.60.0 포트 하나의 상세(NSX Port Statistics 와 같은 항목) — 수집 중인 포트만"""

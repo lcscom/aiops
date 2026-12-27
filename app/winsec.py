@@ -1,0 +1,298 @@
+"""2.61.0 Windows 서버 로그인·침입 관제 — 에이전트(Fluent Bit winevtlog)가 보낸 이벤트 로그를 해석(읽기 전용)
+
+  로그인 성공 4624(유형 2·3·7·10·11) · TerminalServices-LocalSessionManager 21·25(원격 데스크톱), 종료 4634·4647·23·24
+  실패 4625 · RdpCoreTS 140, 잠금 4740 / 계정·그룹 4720·4722·4725·4726·4728·4732·4756 / 서비스 7045·4697 · 예약 작업 4698
+  감사 로그 삭제 1102·104 · 감사 정책 4719 / Defender 1116·1117·5001 · PowerShell 4104(경고 등급)
+값은 메시지 문장이 아니라 StringInserts(언어와 무관한 원본 값, Microsoft 이벤트 스키마 순서)에서 읽는다.
+판정: 한 IP 5분 10회 실패 → 무차별 대입 · 여러 IP 가 10분에 20곳 이상 → 분산 공격 · 실패가 쌓인 IP 의 성공 → 위험
+      외부 IP 첫 로그인 → 경고 · 외부 로그인 24시간 안의 계정·서비스·로그 삭제 → 위험으로 올림. 10분 넘게 지난 로그는 집계만(새 경보 없음)
+"""
+from __future__ import annotations
+
+import ipaddress
+import re
+import time
+from collections import Counter, OrderedDict, deque
+from typing import Any
+
+from .models import LogEvent
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS win_event(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, host TEXT, kind TEXT, user TEXT, ip TEXT, sev TEXT, eid INTEGER, msg TEXT);
+CREATE INDEX IF NOT EXISTS ix_win_event ON win_event(host, ts);
+CREATE TABLE IF NOT EXISTS win_fail(hr INTEGER, host TEXT, ip TEXT, n INTEGER, users TEXT, PRIMARY KEY(hr, host, ip)) WITHOUT ROWID;
+"""
+KEEP_DAYS = 35
+LOGON = {"2": "콘솔", "3": "네트워크", "7": "잠금 해제", "8": "네트워크(평문)", "10": "원격 데스크톱", "11": "캐시 로그온"}
+SUB = {"0xc0000064": "없는 계정", "0xc000006a": "비밀번호 틀림", "0xc0000234": "잠긴 계정", "0xc0000072": "사용 안 함 계정", "0xc000015b": "로그온 권한 없음", "0xc0000071": "만료된 비밀번호", "0xc0000224": "비밀번호 변경 필요"}
+KEY = {4720: ("account", "계정 생성", "error"), 4722: ("account", "계정 사용 설정", "warning"), 4725: ("account", "계정 사용 중지", "info"), 4726: ("account", "계정 삭제", "warning"),
+       4728: ("group", "그룹 구성원 추가", "error"), 4732: ("group", "그룹 구성원 추가", "error"), 4756: ("group", "그룹 구성원 추가", "error"), 4740: ("lockout", "계정 잠김", "warning"),
+       4719: ("audit", "감사 정책 변경", "error"), 1102: ("logclear", "보안 로그 삭제", "critical"), 104: ("logclear", "이벤트 로그 삭제", "error"),
+       7045: ("service", "새 서비스 설치", "warning"), 4697: ("service", "새 서비스 설치", "warning"), 4698: ("task", "예약 작업 생성", "warning"),
+       1116: ("malware", "Defender 악성코드 탐지", "critical"), 1117: ("malware", "Defender 조치", "warning"), 5001: ("defender", "Defender 실시간 보호 꺼짐", "critical"), 4104: ("powershell", "의심스러운 PowerShell", "error")}
+IPRX = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
+WINDOW, BF, BF_CRIT, DIST_WINDOW, DIST_IPS = 300, 10, 100, 600, 20
+
+
+def _ip(v: Any) -> str:
+    s = str(v or "").strip()
+    s = s[7:] if s.lower().startswith("::ffff:") else s
+    if s.count(":") == 1:
+        s = s.split(":")[0]
+    try:
+        a = ipaddress.ip_address(s.split("%")[0])
+        return "" if a.is_loopback or a.is_unspecified else str(a)
+    except ValueError:
+        return ""
+
+
+def decode(ev: LogEvent) -> dict[str, Any] | None:
+    """이벤트 → {kind, user, ip, ...} — 보안 관제에 쓰지 않는 이벤트면 None"""
+    a = ev.attrs
+    try:
+        eid = int(a.get("EventID"))
+    except (TypeError, ValueError):
+        return None
+    ch, pv = str(a.get("Channel") or ""), str(a.get("ProviderName") or "")
+    s = [str(x) for x in a.get("SI") or []]
+    g = lambda i: s[i].strip() if i < len(s) and s[i].strip() not in ("-", "") else ""   # noqa: E731
+    dom = lambda d, u: f"{d}\\{u}" if d and u and d.upper() not in ("NT AUTHORITY", "WINDOW MANAGER", "FONT DRIVER HOST") else u   # noqa: E731
+    if "LocalSessionManager" in ch or "LocalSessionManager" in pv:
+        k = {21: "login", 25: "login", 23: "logoff", 24: "logoff"}.get(eid)
+        return {"kind": k, "eid": eid, "user": g(0), "session": g(1), "ip": _ip(g(2)), "how": "원격 데스크톱(다시 연결)" if eid == 25 else "원격 데스크톱", "rdp": True} if k else None
+    if "RdpCoreTS" in ch or "RdpCoreTS" in pv:
+        return {"kind": "fail", "eid": eid, "user": "", "ip": _ip(g(0)), "how": "원격 데스크톱", "why": "인증 전 거부"} if eid == 140 else None
+    if ch == "Security":
+        if eid == 4624:
+            u, lt = g(5), g(8)
+            if lt not in LOGON or not u or u.endswith("$") or u.upper().startswith(("DWM-", "UMFD-")) or u.upper() in ("SYSTEM", "ANONYMOUS LOGON", "LOCAL SERVICE", "NETWORK SERVICE"):
+                return None
+            return {"kind": "login", "eid": eid, "user": dom(g(6), u), "ip": _ip(g(18)), "how": LOGON[lt], "session": g(7), "rdp": lt == "10"}
+        if eid == 4625:
+            return {"kind": "fail", "eid": eid, "user": g(5), "ip": _ip(g(19)), "how": LOGON.get(g(10), g(10)), "why": SUB.get(g(9).lower(), "") or SUB.get(g(7).lower(), "") or g(9)}
+        if eid in (4634, 4647):
+            return {"kind": "logoff", "eid": eid, "user": dom(g(2), g(1)), "session": g(3), "ip": "", "how": ""}
+    if eid not in KEY or (eid in (1116, 1117, 5001) and "Defender" not in ch + pv) or (eid == 104 and "Eventlog" not in pv) or (eid == 7045 and "Service Control" not in pv) or (eid == 4104 and "PowerShell" not in ch + pv):
+        return None
+    if eid == 4104 and ev.severity not in ("warning", "error", "critical"):
+        return None
+    k, title, sev = KEY[eid]
+    det = {4720: g(0), 4722: g(0), 4725: g(0), 4726: g(0), 4728: f"{g(2)} ← {g(0) or g(1)}", 4732: f"{g(2)} ← {g(0) or g(1)}", 4756: f"{g(2)} ← {g(0) or g(1)}", 4740: g(0),
+           7045: f"{g(0)} — {g(1)}", 4697: f"{g(4)} — {g(5)}", 4698: g(4)}.get(eid) or re.sub(r"^EventID=\d+ [^:]*: ", "", ev.message)[:220]
+    by = {4720: 4, 4722: 4, 4725: 4, 4726: 4, 4728: 6, 4732: 6, 4756: 6, 4697: 1, 4698: 1, 1102: 1}.get(eid)
+    if eid in (4728, 4732, 4756) and not re.search(r"admin|관리자|remote desktop|원격 데스크", det, re.I):
+        sev = "warning"
+    return {"kind": k, "eid": eid, "user": g(by) if by is not None else "", "ip": "", "title": title, "detail": det[:300], "sev": sev}
+
+
+class WinSec:
+    def __init__(self, hub):
+        self.hub, self.e, self.store = hub, hub.e, hub.e.store
+        self.store.schema(SCHEMA)
+        self.hosts: dict[str, dict[str, Any]] = {}
+        self.new: list[tuple] = []
+        self.pf: dict[tuple, list] = {}                 # (시, 호스트, ip) → [n, 계정들]
+        self.flags: dict[str, float] = {}
+        self.recent: dict[str, tuple] = {}              # 4624 와 LSM 21 이 같은 로그인을 두 번 말함
+
+    def _host(self, h: str) -> dict:
+        x = self.hosts.get(h)
+        if x is None:
+            x = self.hosts[h] = {"first": time.time(), "last": 0.0, "events": 0, "fails": {}, "win": deque(maxlen=20000), "open": OrderedDict(), "known": set(), "ext_login": 0.0, "nfail": 0, "chan": Counter()}
+        return x
+
+    def handle(self, ev: LogEvent) -> LogEvent | None:
+        """엔진 submit 직전. None 이면 개별 저장 생략(집계만)"""
+        a = ev.attrs
+        h = self._host(ev.host)
+        h["last"] = time.time()
+        h["events"] += 1
+        h["chan"][str(a.get("Channel") or "?")[:80]] += 1
+        d = decode(ev)
+        if not d:
+            return ev
+        now, old = time.time(), time.time() - ev.ts > 600
+        if time.time() - ev.ts > 7 * 86400:
+            return None
+        return {"fail": self._fail, "login": self._login, "logoff": self._logoff}.get(d["kind"], self._key)(ev, h, d, now, old)
+
+    # ------------------------------------------------------------
+    def _add(self, ev: LogEvent, kind: str, user: str, ip: str, sev: str, eid: int, msg: str) -> None:
+        self.new.append((ev.ts, ev.host, kind, user[:120], ip, sev, eid, msg[:500]))
+        if len(self.new) > 5000:
+            del self.new[:1000]
+
+    def _alert(self, ev: LogEvent, sev: str, cat: str, fp: str, msg: str, every: float = 900, **extra) -> None:
+        now = time.time()
+        if now - self.flags.get(fp, 0) < every:
+            return
+        self.flags[fp] = now
+        self.hub._push(LogEvent(source=ev.source, connector="winsec", host=ev.host, entity=f"security/{cat}", kind="security", severity=sev, message=msg,
+                                attrs={"tm_synthetic": 1, "win_synthetic": 1, "force_anomaly": 1, "category": cat, "fp": fp, **extra}))
+
+    def _who(self, ip: str) -> str:
+        o, cc = self.hub.owner.label(ip), self.hub.geo.country(ip)
+        return ip + (f"({', '.join(x for x in (cc if cc != 'LAN' else '', o) if x)})" if o or cc not in ("", "LAN") else "")
+
+    def _fail(self, ev, h, d, now, old):
+        ip = d["ip"] or "주소 없음"
+        k = (int(ev.ts // 3600), ev.host, ip)
+        p = self.pf.setdefault(k, [0, set()])
+        p[0] += 1
+        if d["user"] and len(p[1]) < 20:
+            p[1].add(d["user"][:80])
+        h["nfail"] += 1
+        f = h["fails"].setdefault(ip, {"n": 0, "last": 0.0, "users": set()})
+        f["n"] += 1
+        f["last"] = max(f["last"], ev.ts)
+        if d["user"] and len(f["users"]) < 30:
+            f["users"].add(d["user"][:80])
+        if len(h["fails"]) > 5000:
+            h["fails"].pop(min(h["fails"], key=lambda i: h["fails"][i]["last"]))
+        ev.attrs["no_anomaly"] = 1
+        ext = bool(d["ip"]) and not self.hub.local(d["ip"])
+        if ext and not old:
+            self.hub.record(d["ip"], "block", "windows", sig=f"Windows 로그인 실패({d['how']})", dev=ev.host)
+            t = self.hub.host_ip(ev.host)
+            if t:
+                self.hub.hist.pair(d["ip"], t, "3389" if "원격" in d["how"] else "", True, 0)
+        if old:
+            return None
+        w = h["win"]
+        w.append((now, ip))
+        n = sum(1 for t, i in w if i == ip and t >= now - WINDOW)
+        if n >= BF:
+            crit = n >= BF_CRIT
+            self._alert(ev, "critical" if crit else "error", "brute-force", f"win-bf|{ev.host}|{ip}|{int(crit)}", f"Windows {ev.host}: 무차별 대입 — {self._who(ip)} 에서 5분간 로그인 {n}회 실패"
+                        f"{' · 시도 계정 ' + ', '.join(sorted(f['users'])[:5]) if f['users'] else ''}", srcip=ip, count=n)
+        ips = {i for t, i in w if t >= now - DIST_WINDOW}
+        if len(ips) >= DIST_IPS:
+            self._alert(ev, "error", "brute-force", f"win-dist|{ev.host}", f"Windows {ev.host}: 분산 공격 — 10분간 {len(ips)}개 IP 에서 로그인 실패", 3600, count=len(ips))
+        return ev if n <= 20 else None                  # 같은 IP 의 반복은 집계만
+
+    def _login(self, ev, h, d, now, old):
+        ip, ext = d["ip"], bool(d["ip"]) and not self.hub.local(d["ip"])
+        ev.attrs["no_anomaly"] = 1
+        user = d["user"].split("\\")[-1].lower()
+        prev = self.recent.get(f"{ev.host}|{user}|{ip}")
+        self.recent[f"{ev.host}|{user}|{ip}"] = (ev.ts, d["rdp"])
+        if len(self.recent) > 5000:
+            self.recent.clear()
+        if d["rdp"]:
+            h["open"][f"{user}|{ip}"] = {"user": d["user"], "ip": ip, "since": ev.ts, "session": d.get("session", "")}
+            if len(h["open"]) > 100:
+                h["open"].popitem(last=False)
+        if prev and abs(ev.ts - prev[0]) < 60:          # NLA(유형 3) → 원격 데스크톱(유형 10·LSM 21)은 한 번의 로그인
+            return ev
+        if d["how"] == "네트워크" and not ext:             # 내부 파일 공유·서비스 접속은 대량 정상 — 외부만 기록
+            return ev
+        f = h["fails"].get(ip) if ip else None
+        nf = f["n"] if f and ev.ts - f["last"] < 86400 else 0
+        sev = "critical" if ext and nf >= 3 else "error" if nf >= 10 else "warning" if ext else "info"
+        self._add(ev, "login", d["user"], ip, sev, d["eid"], d["how"] + (f" · 직전 실패 {nf}회" if nf else ""))
+        if ext:
+            h["ext_login"] = max(h["ext_login"], ev.ts)
+        if old:
+            return ev
+        if ext:
+            self.hub.record(ip, "alert" if nf >= 3 else "allow", "windows", sig=f"Windows 로그인 성공({d['how']})", dev=ev.host)
+        if sev in ("critical", "error"):
+            self._alert(ev, sev, "account-takeover", f"win-ok|{ev.host}|{ip}|{user}", f"Windows {ev.host}: 로그인 실패 {nf}회 뒤 성공 — {self._who(ip)} 계정 {d['user']} ({d['how']}). 본인이 아니면 즉시 차단·비밀번호 변경", srcip=ip, user=d["user"])
+        elif ext and (user, ip) not in h["known"]:
+            self._alert(ev, "warning", "external-login", f"win-ext|{ev.host}|{ip}|{user}", f"Windows {ev.host}: 외부에서 로그인 — {self._who(ip)} 계정 {d['user']} ({d['how']}, 이 주소에서 처음)", 86400, srcip=ip, user=d["user"])
+        if ext:
+            h["known"].add((user, ip))
+        return ev
+
+    def _logoff(self, ev, h, d, now, old):
+        ev.attrs["no_anomaly"] = 1
+        u = d["user"].split("\\")[-1].lower()
+        if d["eid"] in (23, 24, 4647):
+            for k in [k for k in h["open"] if k.split("|")[0] == u]:
+                o = h["open"].pop(k)
+                self._add(ev, "logoff", o["user"], o["ip"], "info", d["eid"], "연결 끊김" if d["eid"] == 24 else "로그아웃")
+        return ev
+
+    def _key(self, ev, h, d, now, old):
+        sev = d["sev"]
+        near = h["ext_login"] and 0 <= ev.ts - h["ext_login"] < 86400
+        if near and d["kind"] in ("account", "group", "service", "task", "logclear", "audit", "defender") and sev in ("warning", "error"):
+            sev = "critical" if sev == "error" else "error"
+        self._add(ev, d["kind"], d["user"], "", sev, d["eid"], f"{d['title']}: {d['detail']}")
+        ev.attrs["no_anomaly"] = 1
+        if not old and sev in ("error", "critical"):
+            self._alert(ev, sev, "host-tamper", f"win-key|{ev.host}|{d['eid']}|{d['detail'][:80]}", f"Windows {ev.host}: {d['title']} — {d['detail']}{' · 작업자 ' + d['user'] if d['user'] else ''}{' (외부 로그인 뒤 24시간 안)' if near else ''}", 3600)
+        return ev
+
+    # ------------------------------------------------------------
+    async def load(self) -> None:
+        cut = time.time() - 7 * 86400
+        for r in await self.store.q("SELECT host, user, ip, MAX(ts) ts FROM win_event WHERE kind='login' AND ts>? GROUP BY host, user, ip", (time.time() - KEEP_DAYS * 86400,)):
+            h = self._host(r["host"])
+            if r["ip"] and not self.hub.local(r["ip"]):
+                h["known"].add((r["user"].split("\\")[-1].lower(), r["ip"]))
+                h["ext_login"] = max(h["ext_login"], r["ts"])
+        for r in await self.store.q("SELECT host, ip, SUM(n) n, MAX(hr)*3600+3599 last FROM win_fail WHERE hr>? GROUP BY host, ip ORDER BY last DESC LIMIT 20000", (int(cut // 3600),)):
+            self._host(r["host"])["fails"].setdefault(r["ip"], {"n": r["n"], "last": min(time.time(), r["last"]), "users": set()})
+
+    async def flush(self) -> None:
+        nw, self.new = self.new, []
+        pf, self.pf = self.pf, {}
+        await self.store.xm("INSERT INTO win_event(ts,host,kind,user,ip,sev,eid,msg) VALUES(?,?,?,?,?,?,?,?)", nw)
+        await self.store.xm("INSERT INTO win_fail(hr,host,ip,n,users) VALUES(?,?,?,?,?) ON CONFLICT(hr,host,ip) DO UPDATE SET n=n+excluded.n, users=CASE WHEN length(users)>400 THEN users ELSE users||','||excluded.users END",
+                            [(k[0], k[1], k[2], v[0], ",".join(sorted(v[1]))) for k, v in pf.items()])
+
+    async def prune(self, now: float) -> None:
+        await self.store.x("DELETE FROM win_event WHERE ts<?", (now - KEEP_DAYS * 86400,))
+        await self.store.x("DELETE FROM win_fail WHERE hr<?", (int(now // 3600) - KEEP_DAYS * 24,))
+        self.flags = {k: t for k, t in self.flags.items() if now - t < 86400}
+
+    async def overview(self) -> dict[str, Any]:
+        """서버 목록 + 공인 IP 를 쓰는데 로그가 안 오는 VM"""
+        await self.flush()
+        now = time.time()
+        h24 = int(now // 3600) - 23
+        fl = {r["host"]: r for r in await self.store.q("SELECT host, SUM(n) n, COUNT(DISTINCT ip) ips FROM win_fail WHERE hr>=? GROUP BY host", (h24,))}
+        ex = {r["host"]: r for r in await self.store.q("SELECT host, SUM(kind='login') ok, SUM(sev='critical') crit, SUM(sev='error') err, MAX(CASE WHEN kind='login' THEN ts END) last FROM win_event WHERE ts>? GROUP BY host", (now - 86400,))}
+        names = set(self.hosts) | {r["host"] for r in await self.store.q("SELECT DISTINCT host FROM win_event UNION SELECT DISTINCT host FROM win_fail")}
+        out = []
+        for n in names:
+            h, f, x = self.hosts.get(n) or {}, fl.get(n) or {}, ex.get(n) or {}
+            out.append({"host": n, "ip": self.hub.host_ip(n), "last": h.get("last") or 0, "open": [o for o in (h.get("open") or {}).values()], "fail24": f.get("n") or 0, "ips24": f.get("ips") or 0,
+                        "ok24": x.get("ok") or 0, "crit24": x.get("crit") or 0, "err24": x.get("err") or 0, "last_login": x.get("last"), "channels": dict((h.get("chan") or Counter()).most_common(12)), "events": h.get("events") or 0})
+        out.sort(key=lambda r: (-r["crit24"], -r["err24"], -r["fail24"]))
+        seen = {n.split(".")[0].lower() for n in names}
+        miss = [v for v in self.hub.public_vms() if v["vm"].split(".")[0].lower() not in seen and (v.get("hostname") or "").split(".")[0].lower() not in seen]
+        return {"hosts": out, "public_vms": miss, "now": now}
+
+    async def detail(self, host: str, hours: int = 168) -> dict[str, Any]:
+        await self.flush()
+        now = time.time()
+        h0 = int(now // 3600) - hours + 1
+        own, geo = self.hub.owner, self.hub.geo
+        tag = lambda ip: {"cc": geo.country(ip) if ip and ip[0].isdigit() else "", "own": own.label(ip), "ext": bool(ip) and ip[0].isdigit() and not self.hub.local(ip)}   # noqa: E731
+        atk = await self.store.q("SELECT ip, SUM(n) n, MIN(hr)*3600 first, MAX(hr)*3600 last, GROUP_CONCAT(users) users, COUNT(*) hours FROM win_fail WHERE host=? AND hr>=? GROUP BY ip ORDER BY n DESC LIMIT 100", (host, h0))
+        okip = {r["ip"]: r["ts"] for r in await self.store.q("SELECT ip, MAX(ts) ts FROM win_event WHERE host=? AND kind='login' AND ts>? GROUP BY ip", (host, now - hours * 3600))}
+        blk = {r["ip"] for r in await self.store.q("SELECT ip FROM threat_block WHERE expires=0 OR expires>?", (now,))}
+        us: Counter = Counter()
+        for r in atk:
+            r["users"] = [u for u in dict.fromkeys((r["users"] or "").split(",")) if u]
+            us.update({u: r["n"] for u in r["users"][:20]})
+            r.update(tag(r["ip"]), ok=okip.get(r["ip"]), blocked=r["ip"] in blk, users=r["users"][:12], nusers=len(r["users"]))
+        ser: dict[int, list] = {}
+        for r in await self.store.q("SELECT hr, SUM(n) n FROM win_fail WHERE host=? AND hr>=? GROUP BY hr", (host, h0)):
+            ser[r["hr"]] = [r["n"], 0]
+        ev = await self.store.q("SELECT * FROM win_event WHERE host=? AND ts>? ORDER BY ts DESC LIMIT 400", (host, now - hours * 3600))
+        for r in ev:
+            if r["kind"] == "login" and r["ip"] and not self.hub.local(r["ip"]):
+                ser.setdefault(int(r["ts"] // 3600), [0, 0])[1] += 1
+            r.update(tag(r["ip"]))
+        ip = self.hub.host_ip(host)
+        h = self.hosts.get(host) or {}
+        fw = await self.hub.resp.host(ip, min(hours, 168)) if ip else None
+        vip = self.hub.vip_of(ip) if ip else []
+        for x in vip:                                    # NAT 앞(공인 IP)에서 막힌 것도 이 서버를 노린 것
+            fw["remotes"] += (await self.hub.resp.host(x, min(hours, 168)))["remotes"]
+        return {"host": host, "ip": " · ".join([ip, *vip]) if ip else "", "hours": hours, "from": h0 * 3600, "series": [[k * 3600, *v] for k, v in sorted(ser.items())], "attackers": atk, "users": us.most_common(15),
+                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff")][:150],
+                "open": [{**o, **tag(o["ip"])} for o in (h.get("open") or {}).values()], "last": h.get("last") or 0, "channels": dict((h.get("chan") or Counter()).most_common(20)), "firewall": fw}

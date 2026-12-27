@@ -25,6 +25,13 @@ def fg(p,q):
      "/monitor/license/status":{"ips":{"type":"downloaded_fds_object","status":"licensed","version":"29.00981","last_update":1798300000,"expires":1830000000},"antivirus":{"status":"licensed","version":"92.1","last_update":1798300000}},
      "/monitor/user/banned":[{"ip_address":"45.77.10.4","source":"ips","expires":1798390000}],"/monitor/vpn/ssl":[{"user_name":"a"}],
      "/monitor/vpn/ipsec":[{"name":"to-dr","rgwy":"198.51.100.2","proxyid":[{"status":"up"}],"incoming_bytes":14298240,"outgoing_bytes":9},{"name":"to-old","rgwy":"198.51.100.9","proxyid":[{"status":"down"}],"incoming_bytes":0,"outgoing_bytes":0}],
+     "/monitor/web-ui/state":{"utc_last_reboot":int((time.time()-41*86400)*1000),"admin_using_default_password":False,"model":"FGT61F"},
+     "/cmdb/system/interface":[{"name":"wan1","role":"wan","type":"physical","allowaccess":"ping https ssh"},{"name":"internal","role":"lan","type":"hard-switch","allowaccess":"ping https"}],
+     "/cmdb/firewall/vip":[{"name":"win-rdp","extip":"203.0.113.20","extport":"3389","mappedip":[{"range":"10.10.135.40"}],"mappedport":"3389","portforward":"enable","protocol":"tcp","status":"enable"}],
+     "/cmdb/system/admin":[{"name":"admin","accprofile":"super_admin","two-factor":"disable","trusthost1":"0.0.0.0 0.0.0.0"},{"name":"aiops","accprofile":"read","two-factor":"disable","trusthost1":"10.0.0.5 255.255.255.255"}],
+     "/monitor/system/firmware":{"current":{"version":"v7.4.8"},"available":[{"major":7,"minor":4,"patch":9},{"major":7,"minor":6,"patch":4}]},"/monitor/system/available-certificates":[{"name":"portal","valid_to":time.time()+9*86400,"status":"valid","source":"user"}],
+     "/monitor/system/config-revision":{"revisions":[{"id":1,"time":time.time()-20*86400}],"current_config_unsaved":False},"/monitor/system/dhcp":[{"ip":"10.10.0.50","mac":"aa:bb:cc:00:11:22","hostname":"phone","interface":"internal"}],
+     "/monitor/log/current-disk-usage":{"used_bytes":7e9,"total_bytes":3e10},"/monitor/network/arp":[{"ip":"10.10.0.50"}]*37,
      "/monitor/firewall/session":{"summary":{"session_count":1820,"setup_rate":23},"details":[{"proto":"udp" if i%8<3 else "tcp","saddr":f"10.10.135.{20+i%12}","sport":50000+i,"daddr":DST[i%8],"dport":[7844,7844,53,443][i%8] if i%8<4 else 443,"country":DC[i%8],"sentbyte":1000*i,"rcvdbyte":9000*i,"policyid":1} for i in range(200)]}}
     if p.startswith("/log/disk/"):
         k=p[10:]; return ok({"traffic/forward":D,"ips":I}.get(k,[]))

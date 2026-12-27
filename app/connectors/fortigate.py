@@ -42,6 +42,14 @@ def _cur(v: Any) -> float | None:
         return None
 
 
+def _rng(p: str) -> tuple[int, int]:
+    try:
+        a, _, b = p.partition("-")
+        return int(a), int(b or a)
+    except ValueError:
+        return 0, -1
+
+
 def _f(v: Any) -> float:
     try:
         return float(v or 0)
@@ -69,6 +77,7 @@ class FortiGateConnector(Connector):
         self._log_dev = ""
         self._log_seen: OrderedDict[tuple, None] = OrderedDict()
         self._primed = False
+        self.own: set[str] = set()                      # 우리 공인 IP(관제 허브가 채움)
 
     async def login(self):
         tok = self.cfg.get("api_token") or self.cfg.get("password") or ""
@@ -189,7 +198,8 @@ class FortiGateConnector(Connector):
             if not valid_ip(s) or not valid_ip(d):
                 continue
             b = _f(x.get("sentbyte")) + _f(x.get("rcvdbyte"))
-            rem = s if not internal(s) else d if not internal(d) else ""
+            loc = lambda i: internal(i) or i in self.own   # noqa: E731
+            rem = s if not loc(s) else d if not loc(d) else ""
             key = (s, g(x, "sport", "srcport"), d, g(x, "dport", "dstport"), g(x, "proto"))
             seen.add(key)
             a = x.get("apps")
@@ -198,7 +208,7 @@ class FortiGateConnector(Connector):
             src[s] += b
             dst[d] += b
             pol[str(g(x, "policyid"))] += 1
-            if rem == d and internal(s):
+            if rem == d and loc(s):
                 y = by.setdefault(s, {"n": 0, "bytes": 0.0, "cc": Counter(), "app": Counter(), "rem": Counter()})
                 y["rem"][d] += 1
                 y["n"] += 1
@@ -328,9 +338,24 @@ class FortiGateConnector(Connector):
                 ("license", "라이선스·시그니처", "/api/v2/monitor/license/status", 1800, "System", {}),
                 ("banned", "격리된 IP", "/api/v2/monitor/user/banned", 60, "User & Device", {}),
                 ("ipsec", "IPsec 터널", "/api/v2/monitor/vpn/ipsec", 60, "VPN", {}),
+                ("state", "가동 시간", "/api/v2/monitor/web-ui/state", 600, "System", {}),
+                ("ifcfg", "인터페이스 설정", "/api/v2/cmdb/system/interface", 600, "Network", {"format": "name|role|type|allowaccess|status|vlanid|description"}),
+                ("vip", "공인 IP 연결(VIP)", "/api/v2/cmdb/firewall/vip", 600, "Firewall", {"format": "name|extip|extport|mappedip|mappedport|portforward|protocol|status|type"}),
+                ("admins", "관리자 계정", "/api/v2/cmdb/system/admin", 1800, "System", {"format": "name|accprofile|two-factor|trusthost1|trusthost2|trusthost3"}),
+                ("fwup", "새 펌웨어", "/api/v2/monitor/system/firmware", 21600, "System", {}),
+                ("certs", "인증서", "/api/v2/monitor/system/available-certificates", 21600, "System", {}),
+                ("cfgrev", "설정 백업", "/api/v2/monitor/system/config-revision", 3600, "System", {}),
+                ("dhcp", "DHCP 임대", "/api/v2/monitor/system/dhcp", 300, "Network", {}),
+                ("ha", "이중화", "/api/v2/monitor/system/ha-statistics", 300, "System", {}),
+                ("logdisk", "로그 디스크", "/api/v2/monitor/log/current-disk-usage", 1800, "Log & Report", {}),
+                ("arp", "ARP", "/api/v2/monitor/network/arp", 300, "Network", {}),
                 ("sdwan", "SD-WAN 상태", "/api/v2/monitor/virtual-wan/health-check", 60, "Network", {})):
             r = await self._item(key, label, path, every, perm, **prm)
             if r is None:
+                continue
+            if key == "route" and isinstance(r, list):
+                w["routes"] = [{"net": x.get("ip_mask"), "gw": x.get("gateway"), "iface": x.get("interface"), "type": x.get("type")} for x in r if isinstance(x, dict)][:300]
+            if self._device(key, r):
                 continue
             if key == "route":
                 w["wan"] = next((str(x.get("interface")) for x in r if isinstance(x, dict) and x.get("ip_mask") in ("0.0.0.0/0", "0.0.0.0/0.0.0.0") and x.get("interface")), "") if isinstance(r, list) else ""
@@ -382,6 +407,95 @@ class FortiGateConnector(Connector):
         w["advice"] = self._advice()
         w["ts"] = time.time()
         return out
+
+    def _device(self, key: str, r: Any) -> bool:
+        """2.61.0 장비 전체 요약용 항목 — 처리했으면 True"""
+        w, L = self.fw, (r if isinstance(r, list) else [])
+        nm = lambda v: ", ".join(str(i.get("range") or i.get("name") or "") for i in v if isinstance(i, dict)) if isinstance(v, list) else str(v or "")   # noqa: E731
+        if key == "state" and isinstance(r, dict):
+            boot = _f(r.get("utc_last_reboot"))
+            w["state"] = {"boot": boot / 1000 if boot > 1e11 else boot, "default_password": bool(r.get("admin_using_default_password")), "model": r.get("model"), "vdom_mode": r.get("vdom_mode") or ""}
+        elif key == "ifcfg":
+            w["ifcfg"] = {x.get("name"): {"role": x.get("role") or "", "type": x.get("type") or "", "access": str(x.get("allowaccess") or "").split(), "desc": x.get("description") or "", "vlan": x.get("vlanid") or 0} for x in L if isinstance(x, dict)}
+        elif key == "vip":
+            w["vips"] = [{"name": x.get("name"), "ext": str(x.get("extip") or "").split("-")[0], "map": nm(x.get("mappedip")), "port": x.get("extport") if x.get("portforward") == "enable" else "", "mport": x.get("mappedport") or "",
+                          "proto": x.get("protocol") or "", "off": x.get("status") == "disable"} for x in L if isinstance(x, dict)][:300]
+        elif key == "admins":
+            t = lambda x: any(str(x.get(f"trusthost{i}") or "0.0.0.0 0.0.0.0") != "0.0.0.0 0.0.0.0" for i in (1, 2, 3))   # noqa: E731
+            w["admins"] = [{"name": x.get("name"), "profile": x.get("accprofile") or "", "mfa": (x.get("two-factor") or "disable") != "disable", "trusted": t(x)} for x in L if isinstance(x, dict)][:50]
+        elif key == "fwup" and isinstance(r, dict):
+            v = lambda x: f"v{x.get('major')}.{x.get('minor')}.{x.get('patch')}" if x.get("major") is not None else str(x.get("version") or "")   # noqa: E731
+            w["firmware"] = sorted({v(x) for x in r.get("available") or [] if isinstance(x, dict)} - {""})[-12:]
+        elif key == "certs":
+            w["certs"] = [{"name": x.get("name"), "to": _f(x.get("valid_to")), "status": x.get("status") or "", "type": x.get("type") or ""} for x in L if isinstance(x, dict) and x.get("valid_to") and not x.get("is_built_in") and x.get("source") != "factory"][:50]
+        elif key == "cfgrev" and isinstance(r, dict):
+            rv = [x for x in r.get("revisions") or [] if isinstance(x, dict)]
+            w["cfgrev"] = {"last": max((_f(x.get("time")) for x in rv), default=0), "n": len(rv), "unsaved": bool(r.get("current_config_unsaved"))}
+        elif key == "dhcp":
+            w["dhcp"] = [{"ip": x.get("ip"), "mac": x.get("mac"), "host": x.get("hostname") or "", "iface": x.get("interface") or ""} for x in L if isinstance(x, dict) and x.get("ip")][:500]
+        elif key == "ha":
+            w["ha"] = [{"host": x.get("hostname"), "serial": x.get("serial_no"), "cpu": x.get("cpu_usage"), "mem": x.get("mem_usage"), "sessions": x.get("sessions")} for x in L if isinstance(x, dict)]
+        elif key == "logdisk" and isinstance(r, dict):
+            w["logdisk"] = {"used": _f(r.get("used_bytes")), "total": _f(r.get("total_bytes"))}
+        elif key == "arp":
+            w["arp"] = len(L)
+        else:
+            return False
+        return True
+
+    def risks(self) -> list[dict[str, str]]:
+        """장비 설정에서 바로 고칠 것 — 읽은 값으로만 판단"""
+        w, out, now = self.fw, [], time.time()
+        add = lambda lv, t, y: out.append({"level": lv, "title": t, "why": y})   # noqa: E731
+        ic, ifs = w.get("ifcfg") or {}, w.get("ifaces") or {}
+        for n, c in ic.items():
+            if n == w.get("wan") or c["role"] == "wan":
+                bad = [a for a in c["access"] if a in ("https", "http", "ssh", "telnet")]
+                if bad:
+                    add("bad" if {"http", "telnet"} & set(bad) or len(bad) > 1 else "warn", f"인터넷 쪽 {n} 에서 관리 접속 허용: {', '.join(bad)}", "인터넷 누구나 관리 로그인 화면에 닿습니다. 필요 없으면 끄고, 필요하면 신뢰 호스트로 제한하세요")
+        ad = w.get("admins") or []
+        x = [a["name"] for a in ad if not a["trusted"]]
+        if x:
+            add("warn", f"신뢰 호스트 제한이 없는 관리자 {len(x)}명", ", ".join(map(str, x[:6])))
+        x = [a["name"] for a in ad if not a["mfa"]]
+        if x:
+            add("info", f"2단계 인증이 꺼진 관리자 {len(x)}명", ", ".join(map(str, x[:6])))
+        if (w.get("state") or {}).get("default_password"):
+            add("bad", "관리자가 기본 비밀번호 사용", "바로 바꾸세요")
+        for v in w.get("vips") or []:
+            p = str(v["port"] or "")
+            if not v["off"] and (not p or any(lo <= q <= hi for q in (22, 23, 445, 1433, 3306, 3389, 5900, 5985) for lo, hi in [_rng(p)])):
+                add("bad" if p else "warn", f"공인 IP {v['ext']} → {v['map']} {'포트 ' + p if p else '전체 포트'} 공개", f"VIP '{v['name']}'. " + ("관리·DB 포트가 인터넷에 열려 있습니다" if p else "정책에서 허용한 포트가 모두 열립니다 — 연결된 정책의 서비스를 확인하세요"))
+        pol = {p["id"]: p for p in w.get("policies") or []}
+        x = [p for p in pol.values() if p["id"] and p.get("action") == "accept" and p.get("status") != "disable" and not p["hits"] and not p["bytes"]]
+        if x:
+            add("info", f"한 번도 쓰이지 않은 허용 정책 {len(x)}개", ", ".join(f"{p['id']}{'(' + p['name'] + ')' if p.get('name') else ''}" for p in x[:8]))
+        for k, lic in (w.get("license") or {}).items():
+            if lic.get("expires") and _f(lic["expires"]) > 1e9 and _f(lic["expires"]) < now + 60 * 86400:
+                add("warn", f"{k} 구독 {'만료됨' if _f(lic['expires']) < now else '60일 안에 만료'}", time.strftime("%Y-%m-%d", time.localtime(_f(lic["expires"]))))
+        for c in w.get("certs") or []:
+            if 1e9 < c["to"] < now + 30 * 86400:
+                add("warn", f"인증서 {c['name']} {'만료됨' if c['to'] < now else '30일 안에 만료'}", time.strftime("%Y-%m-%d", time.localtime(c["to"])))
+        cur = tuple(int(q) for q in str(self.status.get("version") or "").lstrip("v").split(".") if q.isdigit())
+        up = [f for f in w.get("firmware") or [] if (t := tuple(int(q) for q in f.lstrip("v").split(".") if q.isdigit())) and t[:2] == cur[:2] and t > cur]
+        if up:
+            add("warn", f"같은 계열의 새 펌웨어 {up[-1]}", f"현재 {self.status.get('version')}. 릴리스 노트와 업그레이드 경로를 확인한 뒤 적용하세요")
+        if (w.get("cfgrev") or {}).get("unsaved"):
+            add("info", "저장되지 않은 설정 변경이 있음", "재시작하면 사라질 수 있습니다")
+        for n, i in ifs.items():
+            if i["errors"] > 1000:
+                add("info", f"{n} 인터페이스 오류 {i['errors']:,}건", "케이블·속도 설정을 확인하세요")
+        return sorted(out, key=lambda q: ("bad", "warn", "info").index(q["level"]))
+
+    def device(self) -> dict[str, Any]:
+        """장비 전체 요약 화면"""
+        w, d = self.fw, self.detail()
+        ic, vm = w.get("ifcfg") or {}, d["ifaces"]
+        for x in vm:
+            x.update({k: (ic.get(x["name"]) or {}).get(k) for k in ("role", "type", "access", "desc", "vlan")})
+        return {**d, "build": self.status.get("build", ""), "cpu": self.status.get("cpu"), "mem": self.status.get("mem"), "temps": w.get("temps") or [], "state": w.get("state") or {}, "risks": self.risks(), "vips": w.get("vips") or [],
+                "admins": w.get("admins") or [], "firmware": w.get("firmware") or [], "certs": w.get("certs") or [], "cfgrev": w.get("cfgrev") or {}, "dhcp": w.get("dhcp") or [], "ha": w.get("ha") or [], "logdisk": w.get("logdisk") or {},
+                "arp": w.get("arp"), "routes": w.get("routes") or [], "log_setting": w.get("log_setting") or {}, "syslog": w.get("syslog") or {}}
 
     def public(self) -> dict[str, Any]:
         """관제 대시보드 장비 카드 — OPNsense·pfSense 커넥터와 같은 모양"""

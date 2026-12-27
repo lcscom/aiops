@@ -2844,7 +2844,7 @@ async def agent_enroll(request: Request):
                  f"sudo bash install-agent.sh --server {srv} --token {token} --kind {kind}{ra}" + (" --insecure" if https else ""),
         "linux_rsyslog": f"curl -fsS{k_flag.strip() and 'k'} {srv}/agents/install-linux.sh -o install-agent.sh && "
                          f"sudo bash install-agent.sh --mode rsyslog --server {srv} --kind {kind}{ra}",
-        "windows": _win_bootstrap(srv, f"-Token {token} -Kind {kind}{wa}", https),
+        "windows": _win_bootstrap(srv, f"-Token {token} -Kind {kind}{wa}" + (" -PublicServer" if b.get("public") else ""), https),
         "windows_trust": _win_trust(srv) if https else "",
         "cert_sha256": _cert_fp() if https else "",
         "note": "토큰은 이 화면에서만 표시됩니다. 사내 CA 인증서를 쓰면 --insecure/-Insecure 대신 --ca <PEM>/-CaFile 을 권장합니다. "

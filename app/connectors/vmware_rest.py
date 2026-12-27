@@ -374,6 +374,21 @@ class NsxConnector(Connector):
         r = await self.http.get("/api/v1/cluster/status")
         r.raise_for_status()
 
+    def tick_ports(self) -> None:
+        """2.59.0 모든 세그먼트·VPC 서브넷 포트의 VM 트래픽 — 2.61.0 커넥터 폴링 주기(수백 초일 수 있음)와 별개로 관제 허브가 10초마다 부름.
+        bps 는 두 번 읽은 차이라, 첫 값이 나올 때까지는 15초 간격으로 읽는다"""
+        if self.cfg.get("port_stats", True) is False or not self._state.get("last_ok"):
+            return
+        now = time.time()
+        if self.ports is None:
+            from .nsxports import NsxPorts
+            self.ports = NsxPorts(self)
+        first = self.ports.rows and not any(r["ok"] and r["rx_bps"] is not None for r in self.ports.rows.values()) and self.ports.runs < 4
+        if now - self._ports_at >= (15 if first else max(20.0, float(self.cfg.get("port_stats_interval", 60)))) and self._bg_start("ports", self.ports.collect, 300):
+            self._ports_at = now
+        if self.ports.ts or self.ports.error:
+            self._state["checks"]["VM 트래픽(포트 통계)"] = f"warn: {self.ports.error}" if self.ports.error else f"ok 포트 {len(self.ports.rows)}개 · {self.ports.mode}"
+
     async def poll(self):
         out: list[LogEvent] = []
         now = time.time()
@@ -385,14 +400,7 @@ class NsxConnector(Connector):
         if now - self._bkp_at > float(self.cfg.get("backup_interval", 3600)):
             self._bkp_at = now
             out += await self._backup()
-        if self.cfg.get("port_stats", True) is not False:       # 2.59.0 모든 세그먼트·VPC 서브넷 포트의 VM 트래픽
-            if self.ports is None:
-                from .nsxports import NsxPorts
-                self.ports = NsxPorts(self)
-            if now - self._ports_at >= (12 if self.ports.rows and not self.ports.vm_series else float(self.cfg.get("port_stats_interval", 60))) and self._bg_start("ports", self.ports.collect, 300):
-                self._ports_at = now
-            if self.ports.ts or self.ports.error:
-                self._state["checks"]["VM 트래픽(포트 통계)"] = f"warn: {self.ports.error}" if self.ports.error else f"ok 포트 {len(self.ports.rows)}개 · {self.ports.mode}"
+        self.tick_ports()
         r = await self.http.get("/api/v1/alarms", params={"status": "OPEN", "page_size": 1000})
         r.raise_for_status()
         for a in _items(r.json(), "results"):

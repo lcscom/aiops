@@ -118,6 +118,8 @@ def normalize(it: dict, peer: str, sev_from_text) -> tuple[str, LogEvent | None,
         msg = f"EventID={it.get('EventID')} {prov}: {body}"
         attrs.update({k: it.get(k) for k in ("Channel", "ProviderName", "EventID", "EventRecordID", "Task", "Keywords", "UserID")
                       if it.get(k) not in (None, "")})
+        if isinstance(it.get("StringInserts"), list):                               # 2.61.0 언어와 무관한 원본 값(로그인 IP·계정 해석)
+            attrs["SI"] = [str(x)[:300] for x in it["StringInserts"][:30]]
         return "windows", LogEvent(source=src, connector="agent", message=msg[:8000], severity=sev, host=host,
                                    entity=str(it.get("Channel", "")), kind="log", ts=_ts(it), attrs=attrs), meta
     if "MESSAGE" in it or "PRIORITY" in it:                                       # journald

@@ -127,7 +127,7 @@ end</pre>
       }
     });
     b.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("sec-cfg")) sc.edit = e.target.open; }, true);
-    $("#sec-reload").onclick = load;
+    $("#sec-reload").onclick = () => { const k = window.AIOPS_SECDASH && window.AIOPS_SECDASH.state.sectab; if (k === "win" || k === "dev") window.AIOPS_SECDETAIL[k](); else if (k === "dash") window.AIOPS_SECDASH.load(); else load(); };
   }
 
   document.addEventListener("DOMContentLoaded", () => {

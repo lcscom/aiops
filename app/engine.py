@@ -189,6 +189,12 @@ class Engine:
             if ev is None:
                 self.pipe["aggregated"] = self.pipe.get("aggregated", 0) + 1
                 return True
+        if "EventID" in ev.attrs and ev.connector == "agent" and self.threats is not None and not ev.attrs.get("win_synthetic"):   # 2.61.0 Windows 로그인·침입
+            ev = self.threats.win.handle(ev)
+            if ev is None:
+                self.pipe["aggregated"] = self.pipe.get("aggregated", 0) + 1
+                return True
+            ev.attrs.pop("SI", None)
         ev.attrs["_q"] = time.time()                  # 큐 투입 시각(처리 지연 측정 — 장비 시계 오차와 무관)
         hi = SEV_RANK.get(ev.severity, 1) >= 2 or ev.kind != "log" or ev.source == "aiops"
         if not hi and len(self.q_lo) >= self.q_classify_at:            # 적체 시에만 키워드로 우선순위 재분류

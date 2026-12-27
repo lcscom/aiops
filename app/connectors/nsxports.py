@@ -88,6 +88,7 @@ class NsxPorts:
         self.error = ""
         self.mode = ""
         self.failed = 0
+        self.runs = 0
         self.variant: dict[str, int] = {}               # 종류(infra·project·vpc) → 되는 요청 형식
         self.fallback: dict[str, tuple] = {}            # MAC → (수신, 송신 bps) vCenter 통계
         self.fallback_ts = 0.0
@@ -202,13 +203,8 @@ class NsxPorts:
             self.prev[path] = cur
             rows[path] = row
         await asyncio.gather(*[one(k, p) for k, p in list(self.ports.items())])
-        if failed and time.time() - self.fallback_ts < 180:
-            for p, r in rows.items():
-                f = self.fallback.get(r["mac"]) if not r["ok"] else None
-                if f:
-                    r.update(rx_bps=f[0], tx_bps=f[1], rx_pps=f[2], tx_pps=f[3], src="vcenter")
-                    self.vm_series.setdefault(p, deque(maxlen=120)).append((round(r["ts"]), round(f[0]), round(f[1])))
         self.rows, self.failed = rows, failed
+        self.runs += 1
         for d in (self.prev, self.vm_series):
             for k in [k for k in d if k not in self.ports]:
                 d.pop(k, None)
@@ -235,9 +231,14 @@ class NsxPorts:
 
     def view(self, vm_ip: dict[str, list[str]] | None = None) -> dict[str, Any]:
         """화면용 — 세그먼트별 합계·VM 별 목록. vm_ip: VM 이름 → IP(vCenter)"""
+        live = time.time() - self.fallback_ts < 180
+        rows = []
+        for r in self.rows.values():                     # NSX 값이 아직 없거나 실패한 포트는 같은 vNIC 의 vCenter 통계
+            f = self.fallback.get(r["mac"]) if live and r["rx_bps"] is None else None
+            rows.append({**r, "rx_bps": f[0], "tx_bps": f[1], "rx_pps": f[2], "tx_pps": f[3], "src": "vcenter"} if f else r)
         nets = {p: {**self._net(p), "vms": 0, "rx_bps": 0.0, "tx_bps": 0.0, "dfw": 0} for p in {r["net"] for r in self.rows.values()}}
         vms = []
-        for r in self.rows.values():
+        for r in rows:
             n = nets[r["net"]]
             n["vms"] += 1
             n["rx_bps"] += r["rx_bps"] or 0
@@ -246,6 +247,6 @@ class NsxPorts:
             s = list(self.vm_series.get(r["path"]) or [])[-60:]
             vms.append({**{k: r.get(k) for k in ("vm", "port", "nic", "rx_bps", "tx_bps", "rx_pps", "tx_pps", "rx_total", "tx_total", "drops", "dfw", "ok", "src")},
                         "ips": r["ips"] or (vm_ip or {}).get(r["vm"], []), "net": n["name"], "net_path": r["net"], "path": r["path"], "spark": [a + b for _, a, b in s]})
-        vms.sort(key=lambda v: -((v["rx_bps"] or 0) + (v["tx_bps"] or 0)))
+        vms.sort(key=lambda v: (-((v["rx_bps"] or 0) + (v["tx_bps"] or 0)), -((v["rx_total"] or 0) + (v["tx_total"] or 0))))
         return {"connector": self.c.name, "ts": self.ts, "error": self.error, "mode": self.mode, "failed": self.failed, "ports": len(self.rows), "ready": any(r["rx_bps"] is not None for r in self.rows.values()),
                 "nets": sorted(({**n, "series": [list(p) for p in self.series.get(p0) or []]} for p0, n in nets.items()), key=lambda n: -(n["rx_bps"] + n["tx_bps"])), "vms": vms[:1000]}

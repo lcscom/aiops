@@ -5653,5 +5653,20 @@ window.AIOPS_I18N_EN = {
 "수신 패킷": "Received packets",
 "송신 패킷": "Sent packets",
 "멀티캐스트·브로드캐스트": "Multicast and broadcast",
-"유니캐스트": "Unicast"
+"유니캐스트": "Unicast",
+"Windows 로그인·침입": "Windows logins and intrusions",
+"FortiGate 장비": "FortiGate device",
+"FortiGate 로그": "FortiGate logs",
+"누가 들어왔나": "Who logged in",
+"누가 공격했나": "Who attacked",
+"침입 의심": "Suspected intrusion",
+"외부 로그인 있음": "External logins found",
+"공격 시도만 있음": "Attack attempts only",
+"차단 승인": "Approve block",
+"지금 접속 중(RDP)": "Connected now (RDP)",
+"외부 로그인 성공": "External logins",
+"로그인 실패(24시간)": "Failed logins (24h)",
+"계정·서비스·보안 변경": "Account, service, security changes",
+"방화벽·IPS 가 본 이 서버": "This server as seen by firewall/IPS",
+"라이선스·시그니처": "Licenses and signatures"
 };

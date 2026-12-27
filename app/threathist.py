@@ -161,9 +161,9 @@ class ThreatHistory:
             for ip, c in fg.last_ok.most_common(300):
                 self.add(ip, 2, c, "fortigate", self.hub.geo.country(ip))
             for (ip, dst, port), c in fg.last_pair.most_common(500):         # 2.59.0 차단된 통신의 표적
-                if not internal(ip):
+                if not self.hub.local(ip):
                     self.pair(ip, dst, port, True, 0, c)
-                elif not internal(dst):
+                elif not self.hub.local(dst):
                     self.pair(dst, ip, port, False, 0, c)
         self._fg_min = fg.minute
         from .threatmap import FG_THREAT, cc_of_name, fg_blocked, fg_sev
@@ -183,7 +183,7 @@ class ThreatHistory:
                 continue
             sid = int(r["attackid"]) if str(r.get("attackid") or "").isdigit() else 0
             self.sig("fortigate", sid, r.get("sig", ""), fg_sev(r), d, d if blk else 0)
-            if not internal(rem) and dst:
+            if not self.hub.local(rem) and dst:
                 inb, loc = rem == ip, dst if rem == ip else ip
                 self.pair(rem, loc, r.get("last_port", ""), inb, 0 if blk else 1, d)
                 if time.time() - r.get("last", 0) < 120 and not r.get("old"):
@@ -233,6 +233,7 @@ class ThreatHistory:
             self._t["flush"] = now
             await self.flush()
             await self.hub.resp.flush()
+            await self.hub.win.flush()
             if not self._cc_done:
                 self._cc_done = True
                 await self.fill_cc()
@@ -241,6 +242,7 @@ class ThreatHistory:
             self._t["prune"] = now
             await self.prune(now)
             await self.hub.resp.prune(now)
+            await self.hub.win.prune(now)
 
     # ---------------------------------------------------------------- 급증
     def last60(self) -> tuple[int, int]:
@@ -392,7 +394,7 @@ class ThreatHistory:
         items, skip = [], Counter()
         for r in rows:
             ip = r["ip"]
-            why = ("demo" if not valid_ip(ip) else "internal" if internal(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else "shared" if self.hub.owner.shared(ip) else "")
+            why = ("demo" if not valid_ip(ip) else "internal" if self.hub.local(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else "shared" if self.hub.owner.shared(ip) else "")
             if why:
                 skip[why] += 1
             elif len(items) < limit:
