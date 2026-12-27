@@ -109,7 +109,7 @@ def test_rdp_over_nla_is_listed_for_internal_and_external(tmp_path):
         w.handle(_ok(ip, "kim", "10"))
     w.handle(_ok("10.0.0.8", "kim", "3"))                                          # 파일 공유만 한 내부 주소는 그대로 뺌
     w.handle(_ok("10.0.0.7", "kim", "7"))
-    assert {(x["ip"], x["msg"]) for x in asyncio.run(w.detail("web01"))["logins"]} == {("10.0.0.9", "원격 데스크톱"), (B, "원격 데스크톱"), ("10.0.0.7", "원격 데스크톱 재접속")}
+    assert {(x["ip"], x["msg"]) for x in asyncio.run(w.detail("web01"))["logins"]} == {("10.0.0.9", "원격 데스크톱"), (B, "원격 데스크톱"), ("10.0.0.7", "원격 데스크톱(다시 연결)")}
 
 
 def test_overview_mixes_os_and_engine_gate(tmp_path):

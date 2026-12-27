@@ -86,7 +86,7 @@ def decode(ev: LogEvent) -> dict[str, Any] | None:
             u, lt = g(5), g(8)
             if lt not in LOGON or not u or u.endswith("$") or u.upper().startswith(("DWM-", "UMFD-")) or u.upper() in ("SYSTEM", "ANONYMOUS LOGON", "LOCAL SERVICE", "NETWORK SERVICE"):
                 return None
-            return {"kind": "login", "eid": eid, "user": dom(g(6), u), "ip": _ip(g(18)), "how": "원격 데스크톱 재접속" if lt == "7" and _ip(g(18)) else LOGON[lt], "session": g(7), "rdp": lt == "10" or lt == "7" and bool(_ip(g(18)))}
+            return {"kind": "login", "eid": eid, "user": dom(g(6), u), "ip": _ip(g(18)), "how": "원격 데스크톱(다시 연결)" if lt == "7" and _ip(g(18)) else LOGON[lt], "session": g(7), "rdp": lt == "10" or lt == "7" and bool(_ip(g(18)))}
         if eid == 4625:
             return {"kind": "fail", "eid": eid, "user": g(5), "ip": _ip(g(19)), "how": LOGON.get(g(10), g(10)), "why": SUB.get(g(9).lower(), "") or SUB.get(g(7).lower(), "") or g(9)}
         if eid in (4634, 4647):

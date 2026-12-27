@@ -5694,5 +5694,5 @@ window.AIOPS_I18N_EN = {
 "최근 7일의 로그인 기록으로 판단합니다. sshd 설정 파일과 방화벽은 읽지 않습니다.": "Based on the last 7 days of login records. The sshd configuration and firewall are not read.",
 "SSH 키": "SSH key",
 "SSH 비밀번호": "SSH password",
-"원격 데스크톱 재접속": "Remote Desktop reconnect"
+"원격 데스크톱(다시 연결)": "Remote Desktop reconnect"
 };

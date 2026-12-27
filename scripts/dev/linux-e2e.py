@@ -80,7 +80,7 @@ try:
     sh("sudo -u e2e sudo -n true; sudo crontab -l >/dev/null; echo '# x' | sudo crontab -", False)
     sh("sudo journalctl -t sshd -t sshd-session -t useradd -t usermod -t sudo -t crontab -t chpasswd -n 60 --no-pager -o short", True)
     g = lambda: api("GET", f"/api/security/windows/host?host={host}&hours=24")   # noqa: E731
-    d = wait(lambda: (x := g()) and len([e for e in x["logins"] if e["kind"] == "login"]) >= 2 and any(e["user"] == "root" for e in x["logins"]) and len(x["events"]) >= 3 and x, 90) or g()
+    d = wait(lambda: (x := g()) and len([e for e in x["logins"] if e["kind"] == "login"]) >= 2 and any(e["user"] == "root" for e in x["logins"]) and any("crontab" in e["msg"] for e in x["events"]) and x, 90) or g()
     for e in d["logins"] + d["events"]:
         print("  기록", e["kind"], e["sev"], e["user"], e["ip"], e["msg"][:150])
     n = {a["ip"]: a for a in d["attackers"]}

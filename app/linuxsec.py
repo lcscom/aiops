@@ -107,7 +107,7 @@ KEYONLY = ("# 1. 먼저 이 서버에 SSH 키로 로그인되는지 새 창에�
 FAIL2BAN = ("# Debian·Ubuntu (RHEL 계열은 EPEL 저장소의 fail2ban)\nsudo apt-get install -y fail2ban\n"
             "sudo tee /etc/fail2ban/jail.d/aiops-sshd.local >/dev/null <<'EOF'\n[sshd]\nenabled = true\nbackend = systemd\nmaxretry = 3\nfindtime = 1d\nbantime = 7d\n"
             "ignoreip = 127.0.0.1/8 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16\nEOF\n"
-            "sudo fail2ban-client -t && sudo systemctl enable --now fail2ban && sudo systemctl restart fail2ban\nsudo fail2ban-client status sshd\n"
+            "sudo fail2ban-client -t && sudo systemctl enable --now fail2ban && sudo systemctl restart fail2ban && sleep 3\nsudo fail2ban-client status sshd\n"
             "# 해제: sudo fail2ban-client set sshd unbanip <IP>")
 
 
