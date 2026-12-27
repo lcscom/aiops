@@ -373,6 +373,9 @@ class ThreatHub:
                 for name, v in ((getattr(c, "topology", None) or {}).get("vms") or {}).items():
                     if k in (name.split(".")[0].lower(), str(v.get("hostname") or "").split(".")[0].lower()):
                         ips += [i for i in v.get("ips") or [] if i.count(".") == 3]
+        if not ips:                                         # 2.65.0 vCenter 에 없는 서버는 에이전트가 접속해 온 주소
+            ag = getattr(getattr(self.e, "agents", None), "items", None) or {}
+            ips = [a["peer"] for n, a in ag.items() if n.split(".")[0] == k and str(a.get("peer") or "").count(".") == 3]
         return next((i for i in ips if not internal(i)), ips[0] if ips else "")
 
     def vip_of(self, ip: str) -> list[str]:

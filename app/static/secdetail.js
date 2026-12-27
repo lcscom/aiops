@@ -38,11 +38,18 @@
     box.innerHTML = `${miss.length ? card(`공인 IP 를 쓰는데 로그가 오지 않는 VM ${miss.length}대`, `<p class="small">로그인·침입 여부는 <b>VM 안의 이벤트 로그</b>에만 있습니다. 아래 명령을 그 VM 의 관리자 PowerShell 에서 한 번 실행하면 최근 7일 기록부터 보입니다.</p>
         ${table(["VM", "공인 IP", "운영체제", ""], miss.map(v => `<tr><td><b>${esc(v.vm)}</b></td><td><code>${esc(v.ips.join(", "))}</code></td><td>${esc(v.os)}</td><td>${v.windows ? `<button class="btn-sm solid" data-inst="${esc(v.vm)}">설치 명령</button>` : '<span class="muted small">Linux 는 VM·서버 에이전트에서 등록</span>'}</td></tr>`), "")}`) : ""}
       ${!o.hosts.length ? card("Windows 로그인·침입", `<div class="tm-empty tall">아직 이벤트 로그를 보내는 Windows 서버가 없습니다<small><button class="btn-sm solid" data-inst="">Windows 서버 등록</button></small></div>`) : `
-      <div class="sd-hosts">${o.hosts.map(h => `<button data-wh="${esc(h.host)}" class="${h.host === st.host ? "on" : ""} ${h.crit24 ? "bad" : h.err24 || h.fail24 > 50 ? "warn" : ""}"><b>${esc(h.host)}</b><small>${esc(h.ip || "")}</small><small>실패 ${n(h.fail24)} · 공격 IP ${n(h.ips24)} · 로그인 ${n(h.ok24)}</small><small>${h.last ? `수신 ${ago(h.last)}` : '<span class="bad">수신 없음</span>'}</small></button>`).join("")}<button data-inst="" class="add">+ 서버 추가</button></div>
+      <div class="sd-hosts">${o.hosts.map(h => `<button data-wh="${esc(h.host)}" class="${h.host === st.host ? "on" : ""} ${h.crit24 ? "bad" : h.err24 || h.fail24 > 50 ? "warn" : ""}"><b>${esc(h.host)}</b><small>${esc(h.ip || "")}</small><small>실패 ${n(h.fail24)} · 공격 IP ${n(h.ips24)} · 로그인 ${n(h.ok24)}</small><small>${h.last ? `수신 ${ago(h.last)}` : h.agent && h.agent.state === "ok" ? '<span class="warn">설치됨 · 이벤트 대기</span>' : '<span class="bad">수신 없음</span>'}</small></button>`).join("")}<button data-inst="" class="add">+ 서버 추가</button></div>
       ${d ? host(d, o.hosts.find(h => h.host === st.host)) : ""}`}`;
     $$(".tm-scroll", box).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
   }
+  function waiting(h) {
+    const a = h.agent, ok = a && a.state === "ok";
+    return card(`${esc(h.host)} — ${ok ? "연결됨, 이벤트 로그를 기다리는 중" : "로그가 오지 않습니다"}`, `<p class="modal-text">${ok ? `에이전트 신호는 ${ago(a.last)} 받았습니다(${esc(a.peer)}). 이벤트가 들어오면 이 화면이 바뀝니다. 5분이 지나도 그대로면 아래로 확인하세요.` : `마지막 신호 ${a ? ago(a.last) : "없음"}. 설치는 됐지만 서비스가 보낸 데이터가 도착하지 않고 있습니다.`} <b>로그가 없어 침입 여부는 아직 판정할 수 없습니다.</b></p>
+      <p class="small">그 서버의 관리자 PowerShell 에서 실행하면 원인이 나옵니다. 설치 명령을 새로 만들어 다시 실행해도 됩니다 — 끝에 도착 여부와 오류를 보여 줍니다.</p>
+      <pre class="tm-cli">Get-Service fluent-bit; Get-Content "$env:ProgramData\\fluent-bit\\fluent-bit.log" -Tail 30</pre><button class="btn-sm solid" data-inst="${esc(h.host)}">설치 명령 다시 만들기</button>`);
+  }
   function host(d, h) {
+    if (h.nolog && !d.logins.length && !d.events.length && !d.attackers.length) return waiting(h);
     const ext = d.logins.filter(r => r.kind === "login" && r.ext), day = Date.now() / 1000 - 86400, took = d.attackers.filter(a => a.ok && a.ext && a.n >= 3), crit = [...d.logins, ...d.events].filter(r => r.sev === "critical");
     const verdict = took.length || crit.length ? ["bad", "침입 의심", took.length ? `실패를 반복한 ${took.length}개 IP 가 로그인에 성공했습니다. 본인 접속인지 먼저 확인하세요.` : `위험 이벤트 ${crit.length}건: ${crit[0].msg}`]
       : ext.length ? ["warn", "외부 로그인 있음", `${d.hours / 24}일 동안 외부 주소에서 ${ext.length}번 로그인했습니다. 아는 주소인지 확인하세요.`]

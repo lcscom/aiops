@@ -2651,9 +2651,13 @@ async def ingest(req: Request):
     from .agents import normalize
     peer = req.client.host if req.client else ""
     n = hb = dropped = 0
+    chk = None
     reg = ENGINE.agents
     for it in items[:20000]:
         if not isinstance(it, dict):
+            continue
+        if it.get("aiops_check"):                       # 2.65.0 설치 확인(기록하지 않음)
+            chk = reg.check(str(it["aiops_check"])[:200])
             continue
         form, ev, meta = normalize(it, peer, sev_from_text)
         if form == "heartbeat":
@@ -2668,7 +2672,7 @@ async def ingest(req: Request):
             n += 1
         else:
             dropped += 1
-    return {"accepted": n, "heartbeats": hb, "dropped": dropped}
+    return {"accepted": n, "heartbeats": hb, "dropped": dropped, **({"agent": chk} if chk else {})}
 
 
 # ------------------------------------------------------------------ VM 게스트·물리 서버 OS 에이전트

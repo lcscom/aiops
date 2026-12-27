@@ -255,11 +255,19 @@ class WinSec:
         fl = {r["host"]: r for r in await self.store.q("SELECT host, SUM(n) n, COUNT(DISTINCT ip) ips FROM win_fail WHERE hr>=? GROUP BY host", (h24,))}
         ex = {r["host"]: r for r in await self.store.q("SELECT host, SUM(kind='login') ok, SUM(sev='critical') crit, SUM(sev='error') err, MAX(CASE WHEN kind='login' THEN ts END) last FROM win_event WHERE ts>? GROUP BY host", (now - 86400,))}
         names = set(self.hosts) | {r["host"] for r in await self.store.q("SELECT DISTINCT host FROM win_event UNION SELECT DISTINCT host FROM win_fail")}
+        ag = {}
+        reg = getattr(self.e, "agents", None)
+        for a in reg.list() if reg is not None else []:         # 2.65.0 설치만 되고 이벤트가 아직 안 온 Windows 도 보이게
+            if a.get("os") == "windows" and a["state"] != "retired":
+                ag[a["host"]] = {"state": a["state"], "last": max(a.get("last_seen") or 0, a.get("last_heartbeat") or 0), "peer": a.get("peer") or ""}
+        low = {n.lower() for n in names}
+        names |= {n for n in ag if n.lower() not in low}
+        agl = {n.lower(): v for n, v in ag.items()}
         out = []
         for n in names:
             h, f, x = self.hosts.get(n) or {}, fl.get(n) or {}, ex.get(n) or {}
             out.append({"host": n, "ip": self.hub.host_ip(n), "last": h.get("last") or 0, "open": [o for o in (h.get("open") or {}).values()], "fail24": f.get("n") or 0, "ips24": f.get("ips") or 0,
-                        "ok24": x.get("ok") or 0, "crit24": x.get("crit") or 0, "err24": x.get("err") or 0, "last_login": x.get("last"), "channels": dict((h.get("chan") or Counter()).most_common(12)), "events": h.get("events") or 0})
+                        "ok24": x.get("ok") or 0, "crit24": x.get("crit") or 0, "err24": x.get("err") or 0, "last_login": x.get("last"), "channels": dict((h.get("chan") or Counter()).most_common(12)), "events": h.get("events") or 0, "agent": agl.get(n.lower()), "nolog": not h.get("events") and not f and not x})
         out.sort(key=lambda r: (-r["crit24"], -r["err24"], -r["fail24"]))
         seen = {n.split(".")[0].lower() for n in names}
         miss = [v for v in self.hub.public_vms() if v["vm"].split(".")[0].lower() not in seen and (v.get("hostname") or "").split(".")[0].lower() not in seen]

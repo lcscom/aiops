@@ -77,6 +77,16 @@ try {
             else { '방화벽·DNS·인증서(-CaFile 또는 -Insecure) 확인' }
     throw "서버 접속 실패(HTTP $code): $chain — $hint"
 }
+function AgentCheck {        # 서버가 이 호스트에서 받은 하트비트·이벤트 수(2.65.0 이상 서버). 확인할 수 없으면 $null
+    $saved = [Net.WebRequest]::DefaultWebProxy
+    try {
+        if (-not $UseProxy) { [Net.WebRequest]::DefaultWebProxy = $null }
+        $q = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$Server/api/ingest" -Headers @{ 'X-AIOps-Token' = $Token } -ContentType 'application/json' -Body "[{`"aiops_check`":`"$hostName`"}]" -TimeoutSec 10
+        ($q.Content | ConvertFrom-Json).agent
+    } catch { $null } finally { [Net.WebRequest]::DefaultWebProxy = $saved }
+}
+$before = AgentCheck
+if ($before -and $before.blocked) { throw "AIOps 서버에서 '$hostName' 등록이 차단돼 있습니다 — VM·서버 에이전트 화면의 차단 목록에서 풀고 다시 실행하세요." }
 [Net.WebRequest]::DefaultWebProxy = $sysProxy      # 이후 인터넷(Fluent Bit 패키지) 다운로드는 시스템 프록시 사용
 
 # ---------------------------------------------------------------- Fluent Bit 설치
@@ -192,6 +202,7 @@ $conf = @"
 [SERVICE]
     Flush                     1
     Log_Level                 warn
+    Log_File                  $(& $fwd "$DataDir\fluent-bit.log")
     storage.path              $(& $fwd "$DataDir\storage")
     storage.sync              normal
     storage.backlog.mem_limit 16M
@@ -233,7 +244,8 @@ $roleLine
     json_date_format  double
     Header            X-AIOps-Token $Token
     compress          gzip
-$tls    Retry_Limit       no_limits
+$tls    net.dns.resolver  LEGACY
+    Retry_Limit       no_limits
     storage.total_limit_size $Buffer
 "@
 $confPath = Join-Path $DataDir 'fluent-bit.conf'
@@ -249,9 +261,31 @@ if ($svc) { if ($svc.Status -ne 'Stopped') { Stop-Service fluent-bit -Force }; &
 New-Service -Name fluent-bit -BinaryPathName "`"$exe`" -c `"$confPath`"" -StartupType Automatic `
     -DisplayName 'Fluent Bit (VCF AIops agent)' -Description 'VCF AIops — Windows 이벤트 로그 실시간 전송' | Out-Null
 & sc.exe failure fluent-bit reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
+$logFile = Join-Path $DataDir 'fluent-bit.log'
+Remove-Item $logFile -Force -ErrorAction SilentlyContinue
 Start-Service fluent-bit
-Start-Sleep 3
-if ((Get-Service fluent-bit).Status -ne 'Running') { throw "fluent-bit 서비스 기동 실패 — 이벤트 뷰어 > Application 확인" }
+Start-Sleep 5
+if ((Get-Service fluent-bit).Status -ne 'Running') {
+    if (Test-Path $logFile) { Get-Content $logFile -Tail 20 | Write-Host }
+    throw "fluent-bit 서비스 기동 실패 — 위 로그 확인"
+}
 Ok "fluent-bit 서비스 동작 중(자동 시작 · 실패 시 5초/30초/60초 재시작)"
 try { Write-EventLog -LogName Application -Source 'Application' -EventId 1000 -EntryType Information -Message "VCF AIops agent installed (kind=$Kind role=$Role)" } catch { }
+
+# ---------------------------------------------------------------- 도착 확인 — 스크립트가 아니라 '서비스'가 보낸 데이터가 서버에 들어왔는가
+if ($before) {
+    Step "서비스가 보낸 로그가 서버에 도착하는지 확인(최대 100초)"
+    $got = $null
+    for ($k = 0; $k -lt 20; $k++) {
+        Start-Sleep 5
+        $c = AgentCheck
+        if ($c -and ($c.events -gt $before.events -or $c.heartbeats -gt $before.heartbeats)) { $got = $c; if ($c.events -gt $before.events) { break } }
+    }
+    if (-not $got) {
+        Write-Host "  ✘ 서비스가 보낸 데이터가 서버에 도착하지 않았습니다. 서비스 상태: $((Get-Service fluent-bit).Status) · 로그: $logFile" -ForegroundColor Red
+        if (Test-Path $logFile) { Get-Content $logFile -Tail 20 | Write-Host }
+        throw "도착 확인 실패 — 위 로그를 AIOps 담당자에게 보내세요."
+    }
+    if ($got.events -gt $before.events) { Ok "이벤트 로그 도착 확인($($got.events - $before.events)건)" } else { Ok "연결 확인(하트비트). 이벤트는 새로 생기는 대로 전송됩니다" }
+}
 Write-Host "`n  ✔ 완료 — AIOps 화면 › VM·서버 에이전트 에서 '$hostName' 가 1분 내 '정상'으로 표시되는지 확인하세요." -ForegroundColor Green

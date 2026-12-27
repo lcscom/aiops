@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.64.0",
- "created": "2026-12-27T23:00:24+0900",
- "sha256": "a6145ea600b512b91f9fa0684792c99e28ec1bfc86399035a41f20e6cd137168",
- "size": 66562498,
+ "version": "2.65.0",
+ "created": "2026-12-27T23:05:16+0900",
+ "sha256": "68600361ee695f9677f1687e80b21756814b8710a54e1be169c2c2808af67e98",
+ "size": 66564989,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.64.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.65.0.tgz.part00",
    "size": 26214400,
-   "sha256": "727aaa3ca977f4803d5952ea569bd240876cf1268c2e36bc5266b2819ba887d5"
+   "sha256": "87db1637be1bb376b2eccd9609f87bbb97efb114a2facb3b3d7d2b8580f41197"
   },
   {
-   "name": "vcf-aiops-patch-2.64.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.65.0.tgz.part01",
    "size": 26214400,
-   "sha256": "514059c01c89eb7e787b810b919cf0178e66a51211c9ca48aa9af110b4343cba"
+   "sha256": "5ecb06f3b124e5248b61ef235b4032c923570e334ce831a3dad3c0bd287eaf75"
   },
   {
-   "name": "vcf-aiops-patch-2.64.0.tgz.part02",
-   "size": 14133698,
-   "sha256": "cc55a2b4ee164b3a0f6c0b8901f371edf830ff87c1fec7fd37be8b0e18e757e6"
+   "name": "vcf-aiops-patch-2.65.0.tgz.part02",
+   "size": 14136189,
+   "sha256": "f818b8e1049a3bb0e9ff242b187e5d7d02de69f2fcf9e80f8cf73a02f54a7356"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.65.0",
+   "title": "Windows 에이전트: 설치했는데 화면에 안 보이는 문제"
+  },
   {
    "version": "2.64.0",
    "title": "지도에서 나라를 누르면 내용 표시"
@@ -99,10 +103,6 @@
   {
    "version": "2.48.0",
    "title": "What-If 고도화: 시간에 따른 영향 · 단일 장애점 순위 · 연속 검증(새 실패 알림) · 점검 보고서"
-  },
-  {
-   "version": "2.47.0",
-   "title": "What-If 시나리오 라이브러리(8개 파트 × 20개 이상, 총 173개) · 영향받는 Pod 하나하나"
   }
  ]
 }

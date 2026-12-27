@@ -55,6 +55,11 @@ def _host(it: dict, peer: str) -> str:
 
 
 def _ts(it: dict) -> float:
+    if "EventID" in it and it.get("TimeCreated"):     # 2.65.0 winevtlog 의 date 는 '읽은 시각' — 과거 로그가 방금 일로 보이지 않게 실제 발생 시각을 먼저
+        try:
+            return datetime.strptime(str(it["TimeCreated"]), "%Y-%m-%d %H:%M:%S %z").timestamp()
+        except ValueError:
+            pass
     for k in ("date", "ts", "timestamp", "@timestamp"):
         v = it.get(k)
         if v is None or v == "":
@@ -227,6 +232,7 @@ class AgentRegistry:
         if it is None:
             return
         it["last_hb"] = time.time()
+        it["n_hb"] = it.get("n_hb", 0) + 1
 
     def seen(self, meta: dict, sev: str = "info", path: str = "http") -> None:
         it = self._get(meta, path)
@@ -234,6 +240,7 @@ class AgentRegistry:
             return
         now = time.time()
         it["last_seen"] = now
+        it["n_ev"] = it.get("n_ev", 0) + 1
         m = int(now // 60)
         if m != it["minute"]:
             it["eps"].append(it["cur"])
@@ -242,6 +249,12 @@ class AgentRegistry:
         if sev in ("critical", "error", "warning"):
             s = it["sev15"]
             s[sev] = s.get(sev, 0) + 1
+
+    def check(self, host: str) -> dict:
+        """2.65.0 설치 스크립트가 서비스에서 실제로 도착했는지 확인 — 하트비트·이벤트 누적 수"""
+        k = (host or "").strip().lower()
+        it = self.items.get(k) or {}
+        return {"host": k, "heartbeats": it.get("n_hb", 0), "events": it.get("n_ev", 0), "blocked": k in self.blocked}
 
     def touch_syslog(self, ev: LogEvent) -> None:
         """syslog 경로(rsyslog 에이전트·vmx)로 들어온 게스트·서버 로그를 레지스트리에 반영"""
