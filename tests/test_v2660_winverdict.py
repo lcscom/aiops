@@ -131,6 +131,18 @@ def test_autoblock_event_marks_attackers(tmp_path):
     assert a == {"5.5.5.5": True, "7.7.7.9": True, "6.6.6.6": False} and d["autoblock"]["n"] == 2 and d["events"] == []
 
 
+def test_autoblock_expired_is_not_shown(tmp_path):
+    import time
+    e, h = _hub(tmp_path)
+    t = time.time() - 1800
+    for ip, m in (("5.5.5.5", 15), ("6.6.6.6", 10080)):
+        for _ in range(3):
+            h.win.handle(_fail(ip))
+        h.win.handle(_ev(1001, [f"AUTOBLOCK ip={ip} count=3 days=7 minutes={m}"], ch="Application", prov="AIOps AutoBlock", ts=t))
+    a = {r["ip"]: bool(r["auto"]) for r in _detail(h)["attackers"]}
+    assert a == {"5.5.5.5": False, "6.6.6.6": True}
+
+
 def test_autoblock_script_guards():
     from pathlib import Path
     raw = (Path(__file__).resolve().parents[1] / "deploy/agents/windows/rdp-autoblock.ps1").read_bytes()

@@ -101,7 +101,7 @@
     const c = `powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\aiops-autoblock\\rdp-autoblock.ps1`;
     A.modal({title: "로그인 실패 IP 자동 차단", ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text">서버의 관리자 PowerShell 에서 한 번 실행하면 그 서버의 Windows 방화벽이 <b>3번 실패한 IP 를 5초 안팎으로 7일간 차단</b>합니다. 지난 24시간의 공격자도 바로 막습니다. <b>포털은 실행하지 않습니다.</b></p>
       <pre class="tm-cli">${esc(r.install)}</pre>
-      <p class="small">· 본인 보호: 최근 30일 안에 로그인에 성공한 주소는 10번까지 봐주고, 지금 접속 중인 주소는 막지 않습니다. 내부 대역은 차단하지 않습니다.<br>· 같은 /24 대역에서 3개가 막히면 대역 전체를 막습니다(본인 주소가 있는 대역 제외).<br>· Windows 방화벽이 꺼져 있으면 설치되지 않습니다. 횟수·기간은 뒤에 <code>-Max 5 -Days 30</code> 처럼 붙입니다.</p>
+      <p class="small">· 접속 위치는 제한하지 않습니다. 로그인에 성공하면 그 주소의 실패 횟수가 0 으로 돌아갑니다. 뒤에 <code>-User 계정</code> 을 붙이면 그 계정의 성공만 인정합니다.<br>· 본인 주소도 3번 틀리면 바로 막히지만, 최근 30일 안에 로그인한 적이 있으면 15분 뒤 저절로 풀립니다. 처음 쓰는 주소는 7일입니다. 내부 대역은 막지 않습니다.<br>· 같은 /24 대역에서 3개가 막히면 대역 전체를 막습니다(본인 주소가 있는 대역 제외).<br>· Windows 방화벽이 꺼져 있으면 설치되지 않습니다. 횟수·기간은 뒤에 <code>-Max 5 -Days 30</code> 처럼 붙입니다.</p>
       <p class="tm-geo-warn"><b>설치한 뒤 새 원격 창으로 접속되는지 확인하고 아래 -Keep 을 실행하세요.</b> 10분쯤 안에 실행하지 않으면 차단이 저절로 모두 풀립니다.</p><h5>관리</h5><pre class="tm-cli">${esc(`${c} -Keep                # 접속 확인 뒤 확정\n${c} -Status              # 상태·차단 목록\n${c} -Unblock 203.0.113.5  # 해제\n${c} -Uninstall           # 제거(규칙 포함)`)}</pre>`});
   }
   function fwHelp() {

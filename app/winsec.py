@@ -71,8 +71,8 @@ def decode(ev: LogEvent) -> dict[str, Any] | None:
     if "RdpCoreTS" in ch or "RdpCoreTS" in pv:
         return {"kind": "fail", "eid": eid, "user": "", "ip": _ip(g(0)), "how": "원격 데스크톱", "why": "인증 전 거부"} if eid == 140 else None
     if pv == "AIOps AutoBlock" and eid == 1001:             # 2.69.0 rdp-autoblock.ps1 이 남긴 자동 차단
-        m = re.search(r"AUTOBLOCK ip=([0-9A-Fa-f:.]+(?:/24)?) count=(\d+) days=(\d+)", g(0) or ev.message)
-        return {"kind": "autoblock", "eid": eid, "user": "", "ip": m.group(1), "n": int(m.group(2)), "days": int(m.group(3))} if m else None
+        m = re.search(r"AUTOBLOCK ip=([0-9A-Fa-f:.]+(?:/24)?) count=(\d+) days=(\d+)(?: minutes=(\d+))?", g(0) or ev.message)
+        return {"kind": "autoblock", "eid": eid, "user": "", "ip": m.group(1), "n": int(m.group(2)), "min": int(m.group(4) or int(m.group(3)) * 1440)} if m else None
     if ch == "Security":
         if eid == 4624:
             u, lt = g(5), g(8)
@@ -232,7 +232,7 @@ class WinSec:
 
     def _auto(self, ev, h, d, now, old):
         ev.attrs["no_anomaly"] = 1
-        self._add(ev, "autoblock", "", d["ip"], "info", d["eid"], f"{d['n']}회 → {d['days']}일 차단")
+        self._add(ev, "autoblock", "", d["ip"], "info", d["eid"], f"{d['n']}회 → {d['min']}분 차단")
         return ev
 
     def _logoff(self, ev, h, d, now, old):
@@ -390,7 +390,11 @@ class WinSec:
         atk = await self.store.q("SELECT ip, SUM(n) n, MIN(hr)*3600 first, MAX(hr)*3600 last, GROUP_CONCAT(users) users, COUNT(*) hours FROM win_fail WHERE host=? AND hr>=? GROUP BY ip ORDER BY n DESC LIMIT 100", (host, h0))
         okip = {r["ip"]: r["ts"] for r in await self.store.q("SELECT ip, MAX(ts) ts FROM win_event WHERE host=? AND kind='login' AND ts>? GROUP BY ip", (host, now - hours * 3600))}
         blk = {r["ip"] for r in await self.store.q("SELECT ip FROM threat_block WHERE expires=0 OR expires>?", (now,))}
-        auto = {r["ip"]: r["ts"] for r in await self.store.q("SELECT ip, MAX(ts) ts FROM win_event WHERE host=? AND kind='autoblock' AND ts>? GROUP BY ip", (host, now - KEEP_DAYS * 86400))}
+        auto = {}                                        # 지금도 막혀 있는 것만(본인 주소는 15분이면 풀림)
+        for r in await self.store.q("SELECT ip, ts, msg FROM win_event WHERE host=? AND kind='autoblock' AND ts>? ORDER BY ts", (host, now - KEEP_DAYS * 86400)):
+            m = re.search(r"(\d+)(분|일) 차단", r["msg"])
+            if m and r["ts"] + int(m.group(1)) * (60 if m.group(2) == "분" else 86400) > now:
+                auto[r["ip"]] = r["ts"]
         isauto = lambda ip: auto.get(ip) or auto.get(ip.rsplit(".", 1)[0] + ".0/24")   # noqa: E731
         us: Counter = Counter()
         for r in atk:

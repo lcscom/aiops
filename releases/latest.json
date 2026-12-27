@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.69.1",
- "created": "2026-12-28T00:11:44+0900",
- "sha256": "a3184c56eac3b4ff035338136fe942c3837cb70358fadfc118ce459e9331937a",
- "size": 66583699,
+ "version": "2.70.0",
+ "created": "2026-12-28T00:17:34+0900",
+ "sha256": "a1d97ac0335a4a47f6da7d5be3840315878a1d42854c8951e713960ce9f78662",
+ "size": 66584804,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.69.1.tgz.part00",
+   "name": "vcf-aiops-patch-2.70.0.tgz.part00",
    "size": 26214400,
-   "sha256": "1ba8b427d5e86d516e1b73648ea398df6c44520b19291664f7181d42b9e7cbda"
+   "sha256": "9182e23ab332e50b46da8b28908c49dc5290ec90e801af3ab08cfc0e24d81876"
   },
   {
-   "name": "vcf-aiops-patch-2.69.1.tgz.part01",
+   "name": "vcf-aiops-patch-2.70.0.tgz.part01",
    "size": 26214400,
-   "sha256": "f8f19ff0af1d9a877714d13b915e7d4e64f67d2c7e11af234029eed61acb3ed9"
+   "sha256": "8bdc69bdc776c52ab28ba4fa7fa4663493e577f9910cfc974bc6e7d2696f5df6"
   },
   {
-   "name": "vcf-aiops-patch-2.69.1.tgz.part02",
-   "size": 14154899,
-   "sha256": "798f5aa53b38b02a474c07235f8148845474f2e9d0663cb7a2d9211800158d86"
+   "name": "vcf-aiops-patch-2.70.0.tgz.part02",
+   "size": 14156004,
+   "sha256": "7191e7febd055ded45a55ca1b265eb5ac1c88f0b592b4cc222f528bbabbdef23"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.70.0",
+   "title": "자동 차단: 어디서든 접속 가능, 3번 틀리면 바로 차단"
+  },
   {
    "version": "2.69.1",
    "title": "자동 차단이 본인 주소를 막을 수 있던 문제 수정"
@@ -99,10 +103,6 @@
   {
    "version": "2.52.0",
    "title": "안드로이드 안정성 점검·개선(센서 앱·운영자 앱) + 센서 앱 고도화"
-  },
-  {
-   "version": "2.51.0",
-   "title": "현장 센서 고도화: 통신 끊김 버퍼·경보음 감지·온도 급상승·경보 자동 사진·출입 감지·클러스터 상관"
   }
  ]
 }
