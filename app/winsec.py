@@ -43,6 +43,9 @@ WINDOW, BF, BF_CRIT, DIST_WINDOW, DIST_IPS = 300, 10, 100, 600, 20
 CDXML = re.compile(r"^\s*#requires -version 3\.0\s+try \{ Microsoft\.PowerShell\.Core\\Set-StrictMode -Off \} catch \{ \}\s+\$script:MyModule = \$MyInvocation\.MyCommand\.ScriptBlock\.Module\s+\$script:ClassName = '", re.I)
 PSBAD = re.compile(r"FromBase64String|-enc(odedcommand)?\s|DownloadString|DownloadFile|DownloadData|Invoke-Expression|\biex\b|AmsiUtils|amsiInitFailed|mimikatz|Invoke-Shellcode|VirtualAlloc|WriteProcessMemory|"
                    r"Add-MpPreference|Set-MpPreference|sekurlsa|lsass|Net\.Sockets\.TCPClient|New-LocalUser|Add-LocalGroupMember|vssadmin|Invoke-Mimi|Reflection\.Assembly", re.I)
+PSHARD = re.compile(re.sub(r"Add-MpPreference\|Set-MpPreference\|", "", PSBAD.pattern), re.I)      # 자동 생성 모듈 안에서는 Defender 명령의 '정의'가 정상
+MANIFEST = re.compile(r"^\s*@\{\s*GUID\s*=", re.I)
+USERSVC = re.compile(r"_[0-9a-f]{4,8}$", re.I)                                                     # 로그인할 때마다 Windows 가 만드는 사용자별 서비스
 LOOK = str.maketrans({"I": "l", "1": "l", "|": "l", "O": "o", "0": "o"})          # 화면 글자를 잘못 읽은 이름(l ↔ I, o ↔ 0)
 
 
@@ -95,21 +98,32 @@ def decode(ev: LogEvent) -> dict[str, Any] | None:
     if eid == 4104:                                      # [순번, 전체, 본문, ScriptBlock ID, 경로]
         body = ev.message
         det = re.sub(r"\s+", " ", g(2) or body)[:260]
-        m = PSBAD.search(body)
-        r = {"kind": k, "eid": eid, "user": "", "ip": "", "title": title, "detail": det, "sev": "error" if m else "warning", "block": g(3), "part": g(0) or "1", "why": m.group(0) if m else ""}
-        if CDXML.match(g(2)) and not m:
-            r["auto"] = True
+        m = PSBAD.search(re.sub(r"\"[^\"]*\"|'[^']*'", "", body) if MANIFEST.match(g(2)) else body)      # 모듈 목록 파일은 이름만 나열(따옴표 안)
+        r = {"kind": k, "eid": eid, "user": "", "ip": "", "title": title, "detail": det, "sev": "error" if m else "warning", "block": g(3), "part": g(0) or "1", "why": m.group(0) if m else "", "hard": bool(PSHARD.search(body))}
+        if CDXML.match(g(2)) and not r["hard"]:
+            r.update(auto=True, cls=g(2).split("$script:ClassName", 1)[-1][:120], sev="warning", why="")
+        elif not m and re.match(r"\s*<#\s+\.SYNOPSIS\s+VCF AIops — ", g(2)):
+            r.update(sev="info", title="AIOps 에이전트 스크립트")
+        elif re.match(r"\s*(& )?\{ \$ErrorActionPreference='Stop'; \$f=\"\$env:TEMP\\rdp-autoblock\.ps1\"; curl\.exe ", g(2)) and not r["hard"]:
+            r.update(sev="info", title="AIOps 자동 차단 설치 명령")
         elif re.match(r"\s*\$ErrorActionPreference='Stop'; \$s='https?://[^']+'; \$f=Join-Path \$PWD 'install-agent\.ps1';", g(2)):
             r.update(sev="info", title="AIOps 에이전트 설치 명령")
         return r
     if eid == 7045 and g(0).startswith("Fluent Bit (VCF AIops agent)") and "\\fluent-bit\\bin\\fluent-bit.exe" in g(1):
         sev, title = "info", "AIOps 에이전트 서비스 등록"
+    if eid == 4697:
+        if USERSVC.search(g(4)) and re.match(r"\"?(C:\\Windows|%SystemRoot%)\\system32\\(svchost\.exe -k |CredentialEnrollmentManager\.exe)", g(5), re.I):
+            return None
+        if g(4) == "fluent-bit" and "\\fluent-bit\\bin\\fluent-bit.exe" in g(5):
+            sev, title = "info", "AIOps 에이전트 서비스 등록"
+    if eid == 4698 and g(4) in ("\\AIOps Posture", "\\AIOps AutoBlock"):
+        sev, title = "info", "AIOps 예약 작업 등록"
     det = {4720: g(0), 4722: g(0), 4725: g(0), 4726: g(0), 4728: f"{g(2)} ← {g(0) or g(1)}", 4732: f"{g(2)} ← {g(0) or g(1)}", 4756: f"{g(2)} ← {g(0) or g(1)}", 4740: g(0),
            7045: f"{g(0)} — {g(1)}", 4697: f"{g(4)} — {g(5)}", 4698: g(4)}.get(eid) or re.sub(r"^EventID=\d+ [^:]*: ", "", ev.message)[:220]
     by = {4720: 4, 4722: 4, 4725: 4, 4726: 4, 4728: 6, 4732: 6, 4756: 6, 4697: 1, 4698: 1, 1102: 1}.get(eid)
     if eid in (4728, 4732, 4756) and not re.search(r"admin|관리자|remote desktop|원격 데스크", det, re.I):
-        sev = "warning"
-    return {"kind": k, "eid": eid, "user": g(by) if by is not None else "", "ip": "", "title": title, "detail": det[:300], "sev": sev}
+        sev = "info" if g(2) in ("None", "없음") else "warning"      # 'None' 은 모든 로컬 계정이 자동으로 들어가는 기본 그룹
+    return {"kind": k, "eid": eid, "user": g(by) if by is not None else "", "ip": "", "title": title, "detail": det[:300], "sev": sev, "path": (g(1) if eid == 7045 else g(5) if eid == 4697 else "").lower()}
 
 
 class WinSec:
@@ -274,19 +288,30 @@ class WinSec:
         if d["kind"] == "powershell":                    # 한 스크립트가 여러 조각으로 나뉘어 옴 — 한 줄로. 자동 생성 모듈 코드는 원문 로그에만 남김
             b = f"{ev.host}|{d['block'] or id(ev)}"
             seen = self.blocks.get(b)
+            if d["sev"] == "error" and not d["hard"] and (seen == "auto" or "__cmdletization_" in ev.message):
+                d.update(sev="warning", why="", auto=True)          # Defender 모듈 정의의 뒷부분
             bad = d["sev"] == "error"
             if seen is None:
                 self.blocks[b] = "auto" if d.get("auto") else "bad" if bad else "shown"
                 if len(self.blocks) > 5000:
                     self.blocks.popitem(last=False)
-                if d.get("auto") or ("cmdletization" in d["detail"] and not bad):
-                    return ev
+                if d.get("auto") or (not bad and ("cmdletization" in ev.message or d["part"] != "1")):
+                    c = f"cdxml|{ev.host}|{d.get('cls')}"
+                    if d.get("cls") and now - self.flags.get(c, 0) > 86000:       # 모듈마다 하루 한 번만 원문 저장(1시간마다 수백 건씩 쌓이지 않게)
+                        self.flags[c] = now
+                        return ev
+                    return None if d.get("auto") or "cmdletization" in ev.message else ev
             elif not bad or seen == "bad":
-                return ev
+                return None if seen == "auto" else ev
             else:
                 self.blocks[b] = "bad"
             if d["why"]:
                 d["title"] += f"({d['why']})"
+        if d.get("path"):                                     # 같은 서비스 설치가 System(7045)·Security(4697) 두 곳에 남음
+            c = f"svc|{ev.host}|{d['path'][:200]}"
+            if abs(ev.ts - self.flags.get(c, 0)) < 60:
+                return ev
+            self.flags[c] = ev.ts
         near = h["ext_login"] and 0 <= ev.ts - h["ext_login"] < 86400
         if near and d["kind"] in ("account", "group", "service", "task", "logclear", "audit", "defender") and sev in ("warning", "error"):
             sev = "critical" if sev == "error" else "error"

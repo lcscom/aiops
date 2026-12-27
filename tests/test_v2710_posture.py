@@ -142,3 +142,34 @@ def test_writes_survive_cancel_and_schema(tmp_path):
             s.schema("CREATE TABLE IF NOT EXISTS u(a INTEGER)")
         return ok, (await s.q1("SELECT COUNT(DISTINCT a) n FROM t WHERE a>=0"))["n"]
     assert asyncio.run(go()) == (150, 150)
+
+
+def test_real_windows_noise(tmp_path):
+    """GitHub 의 Windows Server 2022·2025 실로그에서 나온 오탐"""
+    from test_v2610_windows import _ev
+    from test_v2660_winverdict import HEAD, _detail, _ps
+    e, h = _hub(tmp_path)
+    w = h.win
+    df = HEAD.replace("Windows/SMB/MSFT_SmbShare", "Windows/Defender/MSFT_MpPreference")
+    w.handle(_ps(df + "function Set-MpPreference {", "d1", 1, 9))
+    w.handle(_ps("$__cmdletization_x = 1 } # .EXTERNALHELP\nSet-MpPreference", "d1", 2, 9))
+    w.handle(_ps("$__cmdletization_x = 1 } function Set-MpPreference {", "d2", 5, 9))            # 앞부분을 못 받은 조각
+    w.handle(_ps("[PSTypeName('x')] [ValidateNotNull()]", "d3", 4, 9))
+    w.handle(_ps('@{\nGUID = "1D"\nAuthor = "PowerShell"\nCmdletsToExport = @("Invoke-Expression", "Get-Date")\n}', "m1"))
+    w.handle(_ps("<#\n.SYNOPSIS\n  VCF AIops — Windows 노출 점검", "p1"))
+    w.handle(_ps("{ $ErrorActionPreference='Stop'; $f=\"$env:TEMP\\rdp-autoblock.ps1\"; curl.exe -fsSk x", "p2"))
+    svc = lambda n, p: ["S", "u", "d", "0", n, p, "0x20", "2", "L"]   # noqa: E731
+    w.handle(_ev(4697, svc("cbdhsvc_d2984", "C:\\Windows\\system32\\svchost.exe -k ClipboardSvcGroup -p")))
+    w.handle(_ev(7045, ["Evil", "C:\\x\\e.exe", "", "", ""], ch="System", prov="Service Control Manager"))
+    w.handle(_ev(4697, svc("evil", "C:\\x\\e.exe")))
+    w.handle(_ev(4697, svc("evil_d2984", "C:\\x\\svchost.exe -k a")))
+    w.handle(_ev(4698, ["S", "u", "d", "0", "\\AIOps Posture", "<x/>"]))
+    d = _detail(h)
+    assert {p["sev"] for p in d["ps"]} <= {"info", "warning"} and sorted(p["sev"] for p in d["ps"]) == ["info", "info", "warning"]
+    m = [(x["sev"], x["msg"]) for x in d["events"]]
+    assert len(m) == 3 and sum("새 서비스" in x[1] for x in m) == 2 and ("info" in [x[0] for x in m]) and not any("cbdhsvc" in x[1] for x in m)
+    # 진짜 위험은 그대로: 모듈처럼 꾸민 다운로드 실행, 직접 친 Defender 제외
+    w.handle(_ps(df + "IEX (New-Object Net.WebClient).DownloadString('x')", "z1"))
+    w.handle(_ps("Add-MpPreference -ExclusionPath C:\\", "z2"))
+    w.handle(_ps('@{ GUID = "x" }; Invoke-Expression $a', "z3"))
+    assert sum(p["sev"] == "error" for p in _detail(h)["ps"]) == 3

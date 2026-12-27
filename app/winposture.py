@@ -103,6 +103,8 @@ def risks(p: dict, attacked: bool = False, exposed: list[str] | None = None) -> 
             add("guest", "bad", "Guest 계정이 켜져 있음", "비밀번호 없이 접속할 수 있는 계정입니다", f"Disable-LocalUser {Q(u['name'])}")
             continue
         idle, pw, known = _days(u["last"]), _days(u["pw"]), u["name"].lower() in exp
+        if idle is None and pw is not None and pw <= 14:      # 방금 만든 계정
+            continue
         if idle is None or idle > 90:
             add(f"idle:{u['name']}", "warn", f"쓰지 않는 계정 {u['name']}{'(관리자)' if u['admin'] else ''} — " + (f"마지막 로그인 {idle}일 전" if idle is not None else "로그인 기록 없음"),
                 "안 쓰는 계정은 비밀번호가 뚫려도 알아채기 어렵습니다. 이 계정으로 도는 서비스가 없으면 끄세요(삭제 아님)", f"Disable-LocalUser {Q(u['name'])}   # 되돌리기: Enable-LocalUser {Q(u['name'])}")

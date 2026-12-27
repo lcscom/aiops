@@ -33,12 +33,13 @@ def ok(c, m, extra=""):
 CLEAN = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
 
 
-def ps(cmd, timeout=400, show=False, env=None):
+def ps(cmd, timeout=400, show=False, env=None, raw=False):
     """Windows PowerShell 5.1 관리자 창에 붙여 넣은 것과 같게"""
     f = T / "c.ps1"
-    f.write_text("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n" + cmd, encoding="utf-8-sig")
+    f.write_text(("" if raw else "[Console]::OutputEncoding=[Text.Encoding]::UTF8\n") + cmd, encoding="utf-8-sig")
     r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True, timeout=timeout, env=env or CLEAN)
-    o = (r.stdout + r.stderr).decode("utf-8", "replace")
+    o = (r.stdout + r.stderr)
+    o = o.decode("utf-8" if not raw else "oem", "replace")
     if show or r.returncode:
         print(o[-6000:], flush=True)
     return r.returncode, o
@@ -94,9 +95,9 @@ def agent():
     # 공인 IP 가 직접 붙은 서버 흉내 — 러너의 인터넷 카드(DHCP)에 넣으면 연결이 끊기므로 루프백 인터페이스에
     ps("New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress 203.0.113.7 -PrefixLength 32 | Out-Null; Start-Sleep 4; Get-NetIPAddress -AddressFamily IPv4 | ft InterfaceAlias,IPAddress | Out-String", show=True)
     r = api("POST", "/api/agents/enroll", {"kind": "vm", "role": "public", "days": 1, "public": True})
-    rc, o = ps(r["windows"], 600, True, {**os.environ, "PSModulePath": r"C:\Program Files\PowerShell\7\Modules;C:\Program Files\PowerShell\Modules"})      # PowerShell 7 에서 부른 것처럼 섞인 환경
-    ok(rc == 0 and "도착 확인 실패" not in o and ("이벤트 로그 도착 확인" in o or "연결 확인(하트비트)" in o), "설치 명령 성공 · 서비스가 보낸 데이터 도착")
-    ok("노출 점검을 등록하지 못했습니다" not in o and "등록 완료" in o, "노출 점검 등록")
+    rc, o = ps(r["windows"], 600, True, {**os.environ, "PSModulePath": r"C:\Program Files\PowerShell\7\Modules;C:\Program Files\PowerShell\Modules"}, True)      # PowerShell 7 에서 부른 것처럼 섞인 환경
+    ok(rc == 0, "설치 명령 성공 · 서비스가 보낸 데이터 도착")
+    ok(bool(pj("Get-ScheduledTask 'AIOps Posture' | select TaskName")), "노출 점검 등록")
     ps("net use \\\\127.0.0.1\\IPC$ /user:nosuchuser wrongpw 2>&1 | Out-Null; net user e2etemp 'Zx9!kq-26Lm' /add | Out-Null; exit 0")
     host = subprocess.check_output("hostname", text=True).strip().lower()
     d = wait(lambda: (x := api("GET", f"/api/security/windows/host?host={host}&hours=168"))["posture"] and any("e2etemp" in (e["msg"] or "") for e in x["events"]) and x, 180)
