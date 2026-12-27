@@ -321,7 +321,7 @@ app.middleware("http")(AUTH.middleware())
 # 2.21.2 외부 공개 호스트(Cloudflare Tunnel 등) — 내부 연동 경로(에이전트·Redfish push·HA·수집·메트릭·MCP)는 외부 이름으로 접근 불가
 _EXT_HOSTS = {str(h).strip().lower() for h in (CFG["server"].get("external_hosts") or []) if str(h).strip()}
 _EXT_BLOCK = tuple(CFG["server"].get("external_block_paths") or
-                   ("/agents", "/api/redfish/events/", "/api/ha/peer", "/api/ingest", "/metrics", "/mcp", "/api/docs", "/api/openapi.json"))
+                   ("/agents", "/api/redfish/events/", "/api/ha/peer", "/api/ingest", "/metrics", "/mcp", "/api/docs", "/api/openapi.json")) + ("/feed/",)   # 2.58.0 차단 피드는 설정과 무관하게 항상 외부 404
 
 
 def host_name(raw: str) -> str:
@@ -2925,9 +2925,9 @@ UPDATE = SelfUpdate(CFG.get("update") or {}, audit=ENGINE.audit.log,            
 from .threatmap import ThreatHub  # noqa: E402
 from .api_threat import build_router as build_threat  # noqa: E402
 
-ENGINE.threats = ThreatHub(ENGINE, CFG.get("threatmap") or {}, DATA_DIR)          # 2.55.0 방화벽·IPS 관제 대시보드
+ENGINE.threats = ThreatHub(ENGINE, CFG.get("threatmap") or {}, DATA_DIR, feed=CFG.get("threatfeed"))          # 2.55.0 방화벽·IPS 관제 대시보드
 AUTH.guard.tap = ENGINE.threats.portal                                             # 포털 외부 로그인 실패·차단 → 지도
-app.include_router(build_threat(ENGINE, ENGINE.threats, SETTINGS, who, audit))
+app.include_router(build_threat(ENGINE, ENGINE.threats, SETTINGS, who, audit, is_external=via_edge, client_ip=client_ip))
 ENGINE.sensors = EdgeSense(ENGINE, CFG.get("sensors") or {}, DATA_DIR)
 app.include_router(build_sensor(ENGINE, ENGINE.sensors, who, audit, client_ip, _server_url))   # 2.50.0 현장 센서(안드로이드 폰)
 from .api_license import build_router as build_license  # noqa: E402

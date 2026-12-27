@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.57.0",
- "created": "2026-12-27T20:50:54+0900",
- "sha256": "68ded052eb8620030ce94d38d802dabb8f6def28fdd4e424b371ce3c4e61bca6",
- "size": 57180574,
+ "version": "2.58.0",
+ "created": "2026-12-27T21:25:38+0900",
+ "sha256": "b528b685bae412d9ebb5d79f3876ee9ba613769d42cf00e9e38f030180959e24",
+ "size": 61111761,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.57.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.58.0.tgz.part00",
    "size": 26214400,
-   "sha256": "817c5e870e858fcf5ba06a27dc968717fff4e92fde18c76709699b2507161a67"
+   "sha256": "abd4005d2ccc8cf004eb7c543daf291197f780b8898c1e0afd5b966f79c87283"
   },
   {
-   "name": "vcf-aiops-patch-2.57.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.58.0.tgz.part01",
    "size": 26214400,
-   "sha256": "803224bc6e9a6d4ec657c8a00ccca222556cb251ea280d3550ee3f060d1fa524"
+   "sha256": "72804e2f9eae1390ce434aeebdd66f7e761fadfbbe2892f15aa3772afe3ababb"
   },
   {
-   "name": "vcf-aiops-patch-2.57.0.tgz.part02",
-   "size": 4751774,
-   "sha256": "cbf328071377778d5fd363b9ae30ef407375688de98d67f05becefdef0b2cf03"
+   "name": "vcf-aiops-patch-2.58.0.tgz.part02",
+   "size": 8682961,
+   "sha256": "b26b78a2d92459e0061ba692d151a33878436e6e00d3537717df74c5bdd6f149"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.58.0",
+   "title": "사설 인증서 커넥터 해결·국가 DB 내장·침해 의심 판정·방화벽 차단 피드"
+  },
   {
    "version": "2.57.0",
    "title": "GitHub 최신 버전을 관리자 화면에서 바로 설치"
@@ -99,10 +103,6 @@
   {
    "version": "2.42.0",
    "title": "기능 둘러보기: 전체 기능을 영역별 타일로"
-  },
-  {
-   "version": "2.41.1",
-   "title": "What-If 시나리오 메뉴를 점검·진단으로 이동"
   }
  ]
 }

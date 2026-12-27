@@ -15,7 +15,7 @@ from typing import Any
 
 from .security.secrets import SECRET_FIELDS, decrypt_tree, encrypt_tree, mask_tree
 
-MANAGED_KEYS = ("connectors", "alerting", "monitoring", "detection", "incidents", "itsm", "reports", "backup", "actions", "vks_overrides", "fortigate", "threatmap", "update", "llm", "knowledge", "siem", "web_search")
+MANAGED_KEYS = ("connectors", "alerting", "monitoring", "detection", "incidents", "itsm", "reports", "backup", "actions", "vks_overrides", "fortigate", "threatmap", "threatfeed", "update", "llm", "knowledge", "siem", "web_search")
 MASK = "********"
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, updated REAL, updated_by TEXT);"

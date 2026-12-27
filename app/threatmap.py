@@ -58,6 +58,7 @@ DEFAULTS: dict[str, Any] = {
     "allow_ips": [],               # 차단 목록에서 항상 뺄 IP·대역(협력사·모니터링 등)
     "surge_enabled": True,         # 급증 경보 — 최근 60분이 평소 시간당 중앙값의 surge_factor 배 이상
     "surge_factor": 3.0,
+    "case_hours": 24,              # 2.58.0 침해 의심 — 통과한 공격 뒤 이 시간 안에 나가는 탐지가 있으면
     "surge_min": 100,              # 이 건수 미만이면 배수와 상관없이 울리지 않음
 }
 REASONS = [("rules", "서명 직접 차단", ("rules", "threshold_detection_filter")),
@@ -121,7 +122,7 @@ def eve_json(msg: str) -> dict | None:
 
 
 class ThreatHub:
-    def __init__(self, engine, cfg: dict | None, data_dir: str):
+    def __init__(self, engine, cfg: dict | None, data_dir: str, feed: dict | None = None):
         self.e = engine
         self.cfg: dict[str, Any] = {}
         self.configure(cfg or {})
@@ -143,13 +144,15 @@ class ThreatHub:
         self.stats: Counter = Counter()
         from .threathist import ThreatHistory
         self.hist = ThreatHistory(self)                      # 2.56.0 이력·상세·표적·급증·차단 목록
+        from .threatresp import ThreatResponse
+        self.resp = ThreatResponse(self, feed)               # 2.58.0 침해 의심·승인 차단·방화벽 피드
 
     def configure(self, cfg: dict) -> None:
         c = {**DEFAULTS, **{k: v for k, v in (cfg or {}).items() if k in DEFAULTS and v is not None}}
         for k in ("home_lat", "home_lon"):
             c[k] = max(-90.0 if k == "home_lat" else -180.0, min(90.0 if k == "home_lat" else 180.0, _num(c[k])))
         for k, lo, hi in (("map_min", 1, 10000), ("alert_dedupe", 10, 86400), ("scan_ports", 5, 65535), ("nsx_interval", 30, 3600),
-                          ("history_days", 1, 90), ("surge_min", 1, 10_000_000)):
+                          ("history_days", 1, 90), ("case_hours", 1, 168), ("surge_min", 1, 10_000_000)):
             try:
                 c[k] = max(lo, min(hi, int(c[k])))
             except (TypeError, ValueError):
@@ -351,6 +354,7 @@ class ThreatHub:
         local = d_ip if inbound else s_ip
         if rem and not internal(rem):
             self.hist.pair(rem, local, j.get("dest_port"), inbound, 0 if blocked else 1)
+            self.resp.observe(rem, local, inbound, blocked, sig, sid, sevn, j.get("dest_port"))
         k = ("suricata", sid)
         r = self.sigs.get(k)
         if r is None:
@@ -480,6 +484,8 @@ class ThreatHub:
                         rm = self._remote(fs, fd)
                         if not internal(rm):
                             self.hist.pair(rm, fd if rm == fs else fs, f.get("destination_port"), rm == fs, 0 if blocked else 1)
+                            nsv = {"CRITICAL": 1, "HIGH": 1, "MEDIUM": 2}.get(str(sm.get("signature_severity") or sm.get("severity") or "").upper(), 3)
+                            self.resp.observe(rm, fd if rm == fs else fs, rm == fs, blocked, str(sm.get("name") or f"SID {sid}"), sid, nsv, f.get("destination_port"))
             k = ("nsx", sid)
             r = self.sigs.get(k) or {"src": "nsx", "sid": sid, "first": now, "hist": deque(maxlen=1440), "ips": OrderedDict(), "sensors": set(), "count": 0, "blocked": 0}
             sevtxt = str(sm.get("signature_severity") or sm.get("severity") or "")

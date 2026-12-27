@@ -21,8 +21,9 @@ from .incidents import STATUS_LABEL, STATUSES
 from .itsm import ItsmClient
 from .models import SEV_RANK
 from .security.audit import redact
-from .security.secrets import keep_masked, mask_redirect
+from .security.secrets import keep_masked, mask_redirect, mask_tree
 from .settings_store import CONNECTOR_SCHEMA, MANAGED_KEYS, _keep_secrets
+from .tlstrust import inspect as tls_inspect, split_host
 
 NAME_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 
@@ -253,10 +254,11 @@ def build_router(ENGINE, AUTH, SETTINGS, ACTIONS, REPORTER, CFG: dict,
             raise HTTPException(400, str(e))
 
     # ================================================================== 운영 설정
-    def _validate_connectors(defs: Any) -> list[dict]:
+    def _validate_connectors(defs: Any, current: Any = None) -> list[dict]:
         from .connectors import REGISTRY
         if not isinstance(defs, list):
             raise HTTPException(400, "connectors 는 목록이어야 합니다")
+        same = {str(c.get("name")): c for c in mask_tree(current or []) if isinstance(c, dict)}
         names = set()
         for i, d in enumerate(defs):
             if not isinstance(d, dict):
@@ -265,8 +267,11 @@ def build_router(ENGINE, AUTH, SETTINGS, ACTIONS, REPORTER, CFG: dict,
             if t not in REGISTRY:
                 raise HTTPException(400, f"#{i + 1} 알 수 없는 type '{t}'")
             n = str(d.get("name") or "")
+            if n and n not in names and same.get(n) == d:           # 2.58.0 바꾸지 않은 항목의 문제가 다른 커넥터 저장까지 막지 않게
+                names.add(n)
+                continue
             if not NAME_RX.match(n):
-                raise HTTPException(400, f"#{i + 1} 이름은 영문·숫자·._- (1~63자)")
+                raise HTTPException(400, f"#{i + 1} '{n}' 이름은 영문·숫자·._- (1~63자)")
             if n in names:
                 raise HTTPException(400, f"이름 중복: {n}")
             names.add(n)
@@ -344,7 +349,7 @@ def build_router(ENGINE, AUTH, SETTINGS, ACTIONS, REPORTER, CFG: dict,
         b = await body(request)
         value = b.get("value")
         if key == "connectors":
-            _validate_connectors(value)
+            _validate_connectors(value, CFG.get("connectors"))
         elif not isinstance(value, dict):
             raise HTTPException(400, "설정 값은 객체여야 합니다")
         try:                                                 # 2.30.0 마스킹된 웹훅 URL·헤더 값('********') → 저장된 값 유지
@@ -416,6 +421,42 @@ def build_router(ENGINE, AUTH, SETTINGS, ACTIONS, REPORTER, CFG: dict,
         f = mask_redirect(new, old, what)
         if f:
             raise HTTPException(400, f"대상 주소({f})가 저장된 값과 다릅니다 — 저장된 비밀값은 다른 주소로 보낼 수 없으니 비밀번호·키를 다시 입력한 뒤 시험하세요")
+
+    @r.post("/api/settings/connectors/tls")
+    async def settings_connector_tls(request: Request):
+        """2.58.0 커넥터 하나의 TLS 검증만 바꾼다. mode: inspect(인증서 보기) | trust(sha256 확인 후 등록) | off(검증 끔) — 저장 뒤 바로 시험"""
+        b = await body(request)
+        name, mode = str(b.get("name") or ""), str(b.get("mode") or "")
+        defs = [dict(d) for d in CFG.get("connectors") or []]
+        d = next((x for x in defs if x.get("name") == name), None)
+        if d is None:
+            raise HTTPException(404, "등록한 커넥터가 아닙니다 — 자동 발견 커넥터는 '편집'에서 바꾸세요")
+        if mode not in ("inspect", "trust", "off"):
+            raise HTTPException(400, "mode: inspect | trust | off")
+        if mode == "off":
+            d.update(verify_tls=False)
+        else:
+            if not d.get("host") or d.get("type") in ("redfish", "ilo", "idrac", "cimc", "ucsm"):
+                raise HTTPException(400, "이 유형은 인증서 등록을 지원하지 않습니다")
+            h, p = split_host(d["host"])
+            try:
+                info = await asyncio.wait_for(asyncio.to_thread(tls_inspect, h, int(d.get("port") or p)), 30)
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(502, f"인증서를 읽지 못했습니다: {type(e).__name__}: {e}"[:300]) from None
+            if mode == "inspect":
+                return {k: v for k, v in info.items() if k != "pem"}
+            if str(b.get("sha256") or "") != info["sha256"]:
+                raise HTTPException(409, "확인한 인증서와 지금 장비가 준 인증서가 다릅니다 — 다시 확인하세요")
+            d.update(verify_tls=True, ca_pem=info["pem"], ca_mode=info["mode"])
+        merged = await SETTINGS.put("connectors", defs, who(request)["user"])
+        await _apply("connectors", merged)
+        await audit(request, "connector.tls", name, detail={"mode": mode, "sha256": b.get("sha256") if mode == "trust" else ""})
+        c = next((x for x in ENGINE.connectors if x.name == name), None)
+        try:
+            res = await asyncio.wait_for(c.test(), 45) if c and c.enabled else {"ok": True, "checks": {}}
+        except asyncio.TimeoutError:
+            res = {"ok": False, "error": "시간 초과(45초)"}
+        return res
 
     @r.post("/api/settings/connectors/test")
     async def settings_connector_test(request: Request):

@@ -780,7 +780,10 @@
     const ck = (res && res.checks) || (lv && lv.checks) || {};
     const err = (res && res.error) || (lv && lv.last_error) || "";
     if (!Object.keys(ck).length && !err) return "";
-    return `<tr class="cn-det"><td colspan="${cols}"><div class="checks">${ckHtml(ck)}${err ? `<div class="bad">${esc(err)}</div>` : ""}</div></td></tr>`;
+    const certErr = /CERTIFICATE_VERIFY_FAILED/.test(JSON.stringify(ck) + err);
+    const tlsHelp = !certErr ? "" : !lv || lv.tls === "off" ? "" : `<div class="cn-tls"><b>인증서를 신뢰할 수 없어 접속하지 않았습니다</b> — 계정·네트워크 문제가 아닙니다. 지금 적용 중인 검증: ${lv.tls === "pinned" ? "등록한 인증서만(장비 인증서가 바뀐 듯함)" : "공개 CA 만"}
+      ${A.can("settings") && !lv.discovered_by ? `<button class="btn-sm solid" data-ctls="${esc(lv.name)}">인증서 확인 후 신뢰</button> <button class="btn-sm" data-ctlsoff="${esc(lv.name)}">검증 끄기</button>` : ""}</div>`;
+    return `<tr class="cn-det"><td colspan="${cols}">${tlsHelp}<div class="checks">${ckHtml(ck)}${err ? `<div class="bad">${esc(err)}</div>` : ""}</div></td></tr>`;
   };
   async function renderConnectors(box, results = {}) {
     const [d, liveArr, disc] = await Promise.all([A.api("GET", "/api/settings/connectors"), A.api("GET", "/api/connectors").catch(() => []),
@@ -827,6 +830,22 @@
       if (ts) { ts.textContent = "…"; ts.disabled = true;
         try { const r = await A.api("POST", `/api/connectors/${encodeURIComponent(ts.dataset.ctest)}/test`); renderConnectors(box, {...results, [ts.dataset.ctest]: r}); }
         catch (err) { A.fail("시험 실패", err); ts.textContent = "시험"; ts.disabled = false; } }
+      const tt = e.target.closest("[data-ctls]"), to = e.target.closest("[data-ctlsoff]");
+      if (tt || to) { const b = tt || to, name = b.dataset.ctls || b.dataset.ctlsoff; b.disabled = true;
+        try {
+          let body = {name, mode: "off"};
+          if (tt) {
+            const i = await A.api("POST", "/api/settings/connectors/tls", {name, mode: "inspect"});
+            const row = (k, v) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`, day = t => new Date(t * 1000).toLocaleDateString("ko-KR");
+            const ok = await A.modal({title: `인증서 확인 — ${name}`, wide: true, ok: "이 인증서 신뢰", html: `<p class="modal-text">장비가 준 인증서입니다. 장비 화면의 지문(SHA-256)과 같은지 확인한 뒤 신뢰하세요. ${i.mode === "ca" ? "발급 CA 를 등록하므로 장비 인증서를 갱신해도 계속 접속됩니다." : "이 인증서 한 장만 등록합니다. 장비 인증서가 바뀌면 다시 확인해야 합니다."}</p>
+              <table class="cn-cert"><tbody>${row("서버 인증서", i.server.subject)}${row("발급자", i.server.issuer)}${row("만료", day(i.server.not_after))}${row("서버 지문", i.server.sha256)}${i.mode === "ca" ? row("등록할 CA", i.trust.subject) + row("CA 지문", i.trust.sha256) : ""}</tbody></table>`});
+            if (ok === null) { b.disabled = false; return; }
+            body = {name, mode: "trust", sha256: i.sha256};
+          } else if (!await A.confirm("TLS 검증 끄기", `'${name}' 에 접속할 때 상대가 진짜 장비인지 확인하지 않습니다. 중간에서 가로채면 수집 계정이 노출될 수 있습니다. 시험 환경에서만 권장합니다.`)) { b.disabled = false; return; }
+          const r = await A.api("POST", "/api/settings/connectors/tls", body);
+          r.ok ? A.ok("접속 정상", name) : A.fail("저장했지만 시험 실패", new Error(r.error || "아래 점검 결과를 확인하세요"));
+          renderConnectors(box, {...results, [name]: r});
+        } catch (err) { A.fail("TLS 설정 실패", err); b.disabled = false; } }
       if (de) editDiscovered(box, set.cache.disc.items.find(x => x.name === de.dataset.dedit));
       if (dd) { if (!await A.confirm("자동 발견 커넥터 삭제", `'${dd.dataset.ddel}' 수집을 중지하고 다음 발견에서도 다시 만들지 않습니다(아래 '다시 포함'으로 되돌릴 수 있음).`, true)) return;
         try { await A.api("DELETE", `/api/connectors/discovered/${encodeURIComponent(dd.dataset.ddel)}`); A.ok("삭제(제외)됨", dd.dataset.ddel); renderConnectors(box); } catch (err) { A.fail("삭제 실패", err); } }

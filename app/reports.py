@@ -228,6 +228,9 @@ th{{background:#fafafa;font-weight:600;font-size:12px}}.r{{text-align:right;font
             parts.append(
                 f"<section><h2>외부 위협(방화벽·IPS) <small>차단 {nw['block']:,}{dl('block')} · 통과한 탐지 {nw['alert']:,}{dl('alert')}"
                 f"{' · 괄호는 바로 앞 같은 길이 기간 대비' if pv else ' · 비교할 이전 기간 자료 없음'}</small></h2>"
+                + tb("<th>침해 의심</th><th>들어온 공격(통과)</th><th>나간 통신</th><th>상태</th>",
+                     "".join(f"<tr><td>{e(c['vm'] or c['peer'])}</td><td>{e(c['in_sig'] or '')} ({e(c['in_ip'] or '')})</td><td>{e(c['out_sig'] or '')} ({e(c['out_ip'] or '')}{' · 같은 IP' if c['same_ip'] else ''})</td>"
+                             f"<td>{'<b>확인 필요</b>' if c['state'] == 'open' else e({'compromised': '침해 확인', 'benign': '오탐·정상 통신', 'handled': '조치 완료'}.get(c['verdict'], '닫힘'))}</td></tr>" for c in th.get("cases") or []))
                 + tb("<th>나라</th><th class=r>차단</th><th class=r>통과한 탐지</th>",
                      "".join(f"<tr><td>{e(c['cc'])}</td><td class=r>{c['block']:,}</td><td class=r>{c['alert']:,}</td></tr>" for c in th["countries"]))
                 + tb("<th>서명(통과 많은 순)</th><th>SID</th><th class=r>탐지</th><th class=r>차단</th><th class=r>통과</th>",

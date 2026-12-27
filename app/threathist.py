@@ -175,6 +175,15 @@ class ThreatHistory:
         self._fg_prev = cur
 
     # ---------------------------------------------------------------- DB
+    _cc_done = False
+
+    async def fill_cc(self) -> int:
+        """2.58.0 국가 DB 없이 쌓인 이력에 나라를 채운다(시작 뒤 한 번)"""
+        rows = await self.store.q("SELECT DISTINCT ip FROM threat_ip WHERE cc IS NULL OR cc='' LIMIT 20000")
+        v = [(c, r["ip"]) for r in rows if (c := self.hub.geo.country(r["ip"])) and c != "LAN"]
+        await self.store.xm("UPDATE threat_ip SET cc=? WHERE ip=? AND (cc IS NULL OR cc='')", v)
+        return len(v)
+
     async def flush(self) -> None:
         cc, ips, pr, sg, tr = self.p_cc, self.p_ip, self.p_pair, self.p_sig, self.p_trust
         self.p_cc, self.p_ip, self.p_pair, self.p_sig, self.p_trust = {}, {}, {}, {}, {}
@@ -207,10 +216,15 @@ class ThreatHistory:
         if now - self._t["flush"] >= 60:
             self._t["flush"] = now
             await self.flush()
+            await self.hub.resp.flush()
+            if not self._cc_done:
+                self._cc_done = True
+                await self.fill_cc()
             await self.check_surge(now)
         if now - self._t["prune"] >= 3600:
             self._t["prune"] = now
             await self.prune(now)
+            await self.hub.resp.prune(now)
 
     # ---------------------------------------------------------------- 급증
     def last60(self) -> tuple[int, int]:
@@ -328,7 +342,7 @@ class ThreatHistory:
         h0 = h - days * 24 + 1
         ser = await self.store.q("SELECT hr, SUM(block) block, SUM(alert) alert FROM threat_cc WHERE hr>=? AND demo=? GROUP BY hr ORDER BY hr", (h0, int(self.demo)))
         b60, a60 = self.last60()
-        return {"days": days, "series": [[r["hr"] * 3600, r["block"], r["alert"]] for r in ser], "from": h0 * 3600,
+        return {"cases": await self.hub.resp.cases(limit=20), "days": days, "series": [[r["hr"] * 3600, r["block"], r["alert"]] for r in ser], "from": h0 * 3600,
                 "now": await self.totals(h0, h + 1), "prev": await self.totals(h0 - days * 24, h0), "targets": await self.targets(h0), "ips": await self.top_ips(h0, 30),
                 "surge": {"active": self.surge, "enabled": self.hub.cfg["surge_enabled"], "need_hours": MIN_HOURS, **self.base, "last60": {"block": b60, "alert": a60},
                           "factor": self.hub.cfg["surge_factor"], "min": self.hub.cfg["surge_min"]}}
@@ -401,6 +415,7 @@ class ThreatHistory:
     # ---------------------------------------------------------------- 보고서
     async def report(self, since: float, until: float) -> dict[str, Any] | None:
         await self.flush()
+        await self.hub.resp.flush()
         h0, h1 = int(since // 3600), int(until // 3600) + 1
         now = await self.totals(h0, h1)
         if not now.get("hours"):
@@ -409,5 +424,6 @@ class ThreatHistory:
         prev = await self.totals(h0 - span, h0)
         d0 = max(h0, int(time.time() // 3600) - self.hub.cfg["history_days"] * 24)
         return {"now": now, "prev": prev if prev.get("hours", 0) >= span * 0.8 else None, "span_hours": span, "countries": await self.countries(h0, h1, 10),
+                "cases": await self.store.q("SELECT * FROM threat_case WHERE opened>=? AND opened<? ORDER BY opened DESC LIMIT 20", (since, until)),
                 "signatures": await self.signatures(h0, 15), "ips": await self.top_ips(d0, 10), "targets": await self.targets(d0, 10),
                 "detail_days": round((h1 - d0) / 24, 1), "detail_partial": d0 > h0}

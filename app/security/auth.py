@@ -83,6 +83,8 @@ ROUTE_RULES: list[tuple[str, str, str]] = [
     ("*", r"^/api/backup", "settings"),
     ("GET", r"^/api/system/version$", "view"), ("*", r"^/api/system/", "system"),
     ("GET", r"^/api/monitors", "view"), ("POST", r"^/api/monitors/preview$", "operate"), ("*", r"^/api/monitors", "operate"),
+    ("*", r"^/api/security/feed", "settings"), ("POST", r"^/api/security/threats/block$", "settings"), ("DELETE", r"^/api/security/threats/block$", "settings"),   # 2.58.0
+    ("POST", r"^/api/security/threats/cases/\d+/close$", "operate"),
     ("GET", r"^/api/security/", "view"), ("PUT", r"^/api/security/fortigate/config$", "settings"),
     ("PUT", r"^/api/security/dashboard/config$", "settings"), ("POST", r"^/api/security/geoip$", "settings"), ("DELETE", r"^/api/security/geoip$", "settings"),
     ("GET", r"^/api/ai(/|$)", "view"), ("POST", r"^/api/ai/providers/test$", "settings"), ("POST", r"^/api/ai/", "operate"),
@@ -106,7 +108,7 @@ ROUTE_RULES: list[tuple[str, str, str]] = [
 from .guard import LoginGuard, REQ_EDGE, SCHEMA as GUARD_SCHEMA  # noqa: E402
 
 ANON = {"user": "anonymous", "role": "admin", "display": "anonymous"}
-PUBLIC = re.compile(r"^/(login|healthz|readyz|robots\.txt|\.well-known/security\.txt|api/sensor/(enroll|push|snap|app\.apk)|sensor-setup|api/ha/peer|agents/[A-Za-z0-9_.-]+|api/redfish/events/[A-Za-z0-9_-]+|favicon\.ico|static/(login\.(js|css|html)|style\.css|i18n(-login)?\.js|fonts/.*)|api/auth/(login|config|mfa/verify|oidc/start|oidc/callback)|share/sr/[A-Za-z0-9_-]{30,64}(/(report\.pdf|logs\.zip))?)$")
+PUBLIC = re.compile(r"^/(login|healthz|readyz|robots\.txt|\.well-known/security\.txt|api/sensor/(enroll|push|snap|app\.apk)|sensor-setup|api/ha/peer|agents/[A-Za-z0-9_.-]+|api/redfish/events/[A-Za-z0-9_-]+|favicon\.ico|static/(login\.(js|css|html)|style\.css|i18n(-login)?\.js|fonts/.*)|api/auth/(login|config|mfa/verify|oidc/start|oidc/callback)|feed/blocklist/[A-Za-z0-9_-]{30,64}\.txt|share/sr/[A-Za-z0-9_-]{30,64}(/(report\.pdf|logs\.zip))?)$")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(

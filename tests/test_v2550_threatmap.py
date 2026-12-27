@@ -71,7 +71,7 @@ def test_geoip_internal_and_bad_file(tmp_path):
     assert not internal("45.1.1.1")
     (tmp_path / "geoip.mmdb").write_bytes(b"garbage" * 100)
     g = GeoIP(str(tmp_path / "geoip.mmdb"))
-    assert g.db is None and g.error and g.country("45.1.1.1") == "" and g.country("10.0.0.1") == "LAN"
+    assert g.info["builtin"] and g.error and g.country("10.0.0.1") == "LAN"
     with pytest.raises(MMDBError):
         GeoIP.validate(b"nope")
 
@@ -146,8 +146,8 @@ def test_portal_tap_and_country(tmp_path):
     h.portal("fail", "186.1.1.1", "XX")
     m = h.map(60)
     by = {c["cc"]: c for c in m["countries"]}
-    assert by["GB"]["alert"] == 1 and by["GB"]["block"] == 1 and by["GB"]["src"] == ["portal"] and not m["geoip"]["loaded"]
-    assert m["totals"]["unknown"] == 1 and h.snapshot(60)["sources"]["portal"]
+    assert by["GB"]["alert"] == 1 and by["GB"]["block"] == 1 and by["GB"]["src"] == ["portal"] and m["geoip"]["builtin"]
+    assert m["totals"]["unknown"] == 0 and h.snapshot(60)["sources"]["portal"]
 
 
 def test_engine_stats_reasons_and_restart(tmp_path):
@@ -375,7 +375,7 @@ def test_api_config_and_geoip_upload(tmp_path):
     assert r["geoip"]["type"] == "Test-Country" and h.geo.country("45.3.3.3") == "US"
     d = c.get("/api/security/dashboard?minutes=99999", headers=H).json()
     assert d["minutes"] == 7 * 1440 and d["map"]["geoip"]["loaded"]
-    assert c.delete("/api/security/geoip", headers=H).json()["ok"] and h.geo.db is None
+    assert c.delete("/api/security/geoip", headers=H).json()["ok"] and h.geo.info["builtin"]
     assert saved["audit"] == ["threatmap.config", "threatmap.geoip", "threatmap.geoip_delete"]
 
 

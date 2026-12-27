@@ -299,10 +299,7 @@ class VCenterConnector(Connector):
     def _connect(self):
         if SmartConnect is None:
             raise RuntimeError("pyvmomi 미설치")
-        ctx = ssl.create_default_context()
-        if not self.verify:
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
+        ctx = self.tls_ctx()
         with self._lock:
             old = self.si
             self.si = SmartConnect(host=self.host.split(":")[0], user=self.cfg["username"], pwd=self.cfg["password"],
@@ -996,10 +993,7 @@ class VCenterConnector(Connector):
         from .vsanhealth import VsanClient
         vc = getattr(self, "_vsan", None)
         if vc is None or vc.si is not self.si:
-            ctx = ssl.create_default_context()
-            if not self.verify:
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
+            ctx = self.tls_ctx()
             vc = VsanClient(self.si, self.host.split(":")[0], int(self.cfg.get("port", self.host.split(":")[1] if ":" in self.host else 443)), ctx)
             if not vc.connect():
                 self._state.setdefault("checks", {})["vSAN Health"] = f"비활성: {vc.error}"[:160]

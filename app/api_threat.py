@@ -4,6 +4,12 @@
   PUT    /api/security/dashboard/config               본사 위치·감시 SID·지도 임계·저장 방식(settings)
   POST   /api/security/geoip                          .mmdb 업로드(본문 = 파일 바이트, 최대 128MB, settings)
   DELETE /api/security/geoip                          지우기(settings)
+2.58.0
+  GET    /api/security/threats/host?ip=               내부 장비 하나의 공격·발신 이력(view)
+  GET    /api/security/threats/cases?state=           침해 의심 목록(view) · POST …/cases/{id}/close {verdict, note} (operate)
+  POST   /api/security/threats/block {ips, days, note} · DELETE {ips}   차단 승인·해제(settings)
+  GET/PUT /api/security/feed · POST /api/security/feed/token            피드 설정·주소 새로 만들기(settings)
+  GET    /feed/blocklist/{token}.txt                  방화벽이 가져가는 목록(세션 없음 — 토큰 + 출발지 대역, 외부 이름이면 404)
 2.56.0 (모두 조회 — view)
   GET    /api/security/threats/history?days=7         시간별 추이·전 기간 비교·표적·상위 공격 IP·급증 상태
   GET    /api/security/threats/ip?ip=&hours=168       공격 IP 하나의 이력·표적·포트·서명
@@ -11,6 +17,7 @@
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import tempfile
@@ -20,11 +27,12 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from .geoip import GeoIP, MMDBError
 from .threatmap import DEFAULTS
+from .threatresp import FEED_DEFAULTS, clean_feed
 
 MAX_MMDB = 128 * 1024 * 1024
 
 
-def build_router(ENGINE, HUB, SETTINGS, who, audit) -> APIRouter:
+def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False, client_ip=lambda r: r.client.host if r.client else "") -> APIRouter:
     r = APIRouter()
 
     @r.get("/api/security/dashboard")
@@ -48,6 +56,101 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit) -> APIRouter:
         if not re.fullmatch(r"[0-9A-Za-z:.\-]{2,64}", ip):
             raise HTTPException(400, "IP 주소가 아닙니다")
         return await HUB.hist.ip_detail(ip, max(1, min(HUB.cfg["history_days"] * 24, hours)))
+
+    async def _json(request: Request) -> dict:
+        try:
+            b = await request.json()
+        except ValueError:
+            b = None
+        if not isinstance(b, dict):
+            raise HTTPException(400, "JSON 객체가 필요합니다")
+        return b
+
+    @r.get("/api/security/threats/host")
+    async def host_detail(ip: str, hours: int = 168):
+        try:
+            ip = str(ipaddress.ip_address(ip.strip()))
+        except ValueError:
+            raise HTTPException(400, "IP 주소가 아닙니다") from None
+        return await HUB.resp.host(ip, max(1, min(HUB.cfg["history_days"] * 24, hours)))
+
+    @r.get("/api/security/threats/cases")
+    async def cases(state: str = "", limit: int = 50):
+        return {"items": await HUB.resp.cases(state if state in ("open", "closed") else "", max(1, min(200, limit)))}
+
+    @r.post("/api/security/threats/cases/{cid}/close")
+    async def case_close(cid: int, request: Request):
+        b = await _json(request)
+        try:
+            c = await HUB.resp.close(cid, str(b.get("verdict", "")), str(b.get("note") or ""), who(request).get("user", ""))
+        except KeyError:
+            raise HTTPException(404, "없는 건입니다") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        await audit(request, "threat.case_close", c["vm"] or c["peer"], detail={"id": cid, "verdict": c["verdict"], "note": str(b.get("note") or "")[:200]})
+        return {"ok": True}
+
+    def _ips(b: dict) -> list[str]:
+        v = b.get("ips")
+        if not isinstance(v, list) or not v or len(v) > 2000:
+            raise HTTPException(400, "ips 목록이 필요합니다(최대 2,000개)")
+        return [str(x) for x in v]
+
+    @r.post("/api/security/threats/block")
+    async def block(request: Request):
+        b = await _json(request)
+        try:
+            days = max(0, min(365, int(b.get("days", 30))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "기간(일)은 숫자여야 합니다") from None
+        res = await HUB.resp.block(_ips(b), days, str(b.get("note") or ""), who(request).get("user", ""))
+        await audit(request, "threat.block", f"{len(res['added'])}개", detail={"ips": res["added"][:100], "days": days, "skipped": len(res["skipped"])})
+        return res
+
+    @r.delete("/api/security/threats/block")
+    async def unblock(request: Request):
+        ips = _ips(await _json(request))
+        n = await HUB.resp.unblock(ips)
+        await audit(request, "threat.unblock", f"{n}개", detail={"ips": ips[:100]})
+        return {"removed": n}
+
+    @r.get("/api/security/feed")
+    async def feed_get():
+        return await HUB.resp.feed_info()
+
+    async def _save_feed(request: Request) -> None:
+        await SETTINGS.put("threatfeed", HUB.resp.feed, who(request).get("user", ""))
+
+    @r.put("/api/security/feed")
+    async def feed_put(request: Request):
+        b = await _json(request)
+        try:
+            new = clean_feed({**HUB.resp.feed, **{k: b[k] for k in FEED_DEFAULTS if k in b and k != "token_hash"}})
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        HUB.resp.feed, HUB.resp._cache = new, (0.0, "", 0)
+        await _save_feed(request)
+        await audit(request, "threat.feed_config", new["mode"] if new["enabled"] else "off", detail={k: v for k, v in new.items() if k != "token_hash"})
+        return await HUB.resp.feed_info()
+
+    @r.post("/api/security/feed/token")
+    async def feed_token(request: Request):
+        t = HUB.resp.new_token()
+        await _save_feed(request)
+        await audit(request, "threat.feed_token", "새 주소")
+        return {"path": f"/feed/blocklist/{t}.txt"}
+
+    @r.get("/feed/blocklist/{token}.txt")
+    async def feed_pull(token: str, request: Request):
+        ip = client_ip(request)
+        if is_external(request) or not HUB.resp.may_pull(token, ip):
+            raise HTTPException(404)
+        try:
+            body = await HUB.resp.feed_text(ip)
+        except Exception as e:  # noqa: BLE001 — 빈 목록을 주면 방화벽이 차단을 모두 풀어 버리므로 오류로 답해 이전 목록을 유지하게
+            print(f"[threatfeed] 목록 만들기 실패: {type(e).__name__}: {e}", flush=True)
+            raise HTTPException(503, "잠시 후 다시 시도하세요") from None
+        return Response(body, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
 
     @r.get("/api/security/threats/blocklist")
     async def blocklist(request: Request, hours: int = 24, min: int = 20, limit: int = 500, fmt: str = "json"):

@@ -4,12 +4,15 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import random
+import ssl
 import time
 import traceback
 from collections import OrderedDict
 from typing import Any, Awaitable, Callable
 
 import httpx
+
+from ..tlstrust import as_bool, pinned_ctx
 
 from ..models import LogEvent
 
@@ -60,7 +63,7 @@ class Connector:
         self.interval = float(cfg.get("interval", self.default_interval))
         self.host = cfg.get("host", "")
         self.base_url = cfg.get("base_url") or (f"https://{self.host}" if self.host else "")
-        self.verify = cfg.get("verify_tls", False)
+        self.verify = as_bool(cfg.get("verify_tls", False))
         self.legacy_tls = bool(cfg.get("legacy_tls", False))   # 2.3.1 TLS 1.0/1.1·약한 암호군만 지원하는 장비 — 자동 전환되거나 설정으로 고정
         self.seen = SeenSet()
         self.first_poll = True
@@ -71,6 +74,7 @@ class Connector:
             "state": "disabled" if not self.enabled else "init", "latency_ms": None, "last_ok": None,
             "last_error": "", "events_total": 0, "polls": 0, "auth": "none", "checks": {},
             "timeouts": 0, "consecutive_failures": 0, "next_poll": None,
+            "tls": ("pinned" if cfg.get("ca_pem") else "on") if self.verify else "off",      # 실제 적용 중인 검증 상태(화면 표시)
         }
         # 폴링 1회 전체(로그인 포함) 상한 — 응답 없는 API가 커넥터를 영구 정지시키지 않도록
         self.poll_timeout = float(cfg.get("poll_timeout", max(60.0, 3 * self.interval)))
@@ -92,10 +96,27 @@ class Connector:
         return {"auth": "ok"}
 
     # ------------------------------------------------------------ 공통
+    def tls_verify(self) -> Any:
+        """httpx verify 값 — 꺼짐 False / 공개 CA True / 이 커넥터에 등록한 인증서만 신뢰하는 컨텍스트(2.58.0)"""
+        if self.verify and self.cfg.get("ca_pem"):
+            return pinned_ctx(self.cfg["ca_pem"], self.cfg.get("ca_mode") == "ca")
+        return self.verify
+
+    def tls_ctx(self) -> ssl.SSLContext:
+        """pyVmomi 처럼 SSLContext 가 필요한 라이브러리용"""
+        v = self.tls_verify()
+        if isinstance(v, ssl.SSLContext):
+            return v
+        ctx = ssl.create_default_context()
+        if not v:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+
     @property
     def http(self) -> httpx.AsyncClient:
         if self._http is None:
-            verify = self.verify
+            verify = self.tls_verify()
             if self.legacy_tls:
                 from .cimc import legacy_ssl
                 verify = legacy_ssl(bool(self.verify))

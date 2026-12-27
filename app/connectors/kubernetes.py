@@ -212,7 +212,7 @@ class VksConnector(Connector):
     def _verify(self):
         if self.cfg.get("ca_file"):
             return ssl.create_default_context(cafile=self.cfg["ca_file"])
-        return bool(self.verify)
+        return self.tls_verify()
 
     @property
     def http(self) -> httpx.AsyncClient:

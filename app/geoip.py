@@ -1,6 +1,7 @@
 """2.55.0 IP → 국가(오프라인) — MaxMind DB(.mmdb) 형식 읽기 전용 판독기. 외부 조회 없음.
 
-쓸 수 있는 파일(직접 받아 '보안 › 관제 대시보드 › 설정'에서 올림 — 저장소·패치에는 넣지 않음)
+2.58.0 부터 DB-IP Lite(CC BY 4.0, 출처 링크 표기)를 제품에 넣어 바로 쓴다(app/assets/geoip-country.mmdb — scripts/dev/update-geoip.sh 로 갱신).
+더 새 파일을 쓰려면 '보안 › 관제 대시보드 › 설정'에서 올린다(올린 파일 우선, 지우면 내장으로 돌아감)
   · DB-IP IP to Country Lite (dbip-country-lite-YYYY-MM.mmdb, CC BY 4.0 — 화면에 출처 표기)
   · MaxMind GeoLite2-Country.mmdb (GeoLite2 EULA — 계정 필요)
 형식: https://maxmind.github.io/MaxMind-DB/ (검색 트리 + 데이터 영역 + 메타데이터)
@@ -186,11 +187,14 @@ def _country(rec: Any) -> str:
     return ""
 
 
+BUILTIN = os.path.join(os.path.dirname(__file__), "assets", "geoip-country.mmdb")
+
+
 class GeoIP:
     """파일이 없으면 조회하지 않음(국가 = ''). 결과 캐시 LRU 20,000개."""
 
-    def __init__(self, path: str):
-        self.path = path
+    def __init__(self, path: str, builtin: str | None = BUILTIN):
+        self.path, self.builtin = path, builtin
         self.db: MMDB | None = None
         self.info: dict[str, Any] = {}
         self.cache: OrderedDict[str, str] = OrderedDict()
@@ -201,17 +205,25 @@ class GeoIP:
     def reload(self) -> None:
         self.db, self.info, self.error = None, {}, ""
         self.cache.clear()
-        if not os.path.exists(self.path):
-            return
+        if os.path.exists(self.path):
+            self._load(self.path, False)
+        if not self.db and self.builtin and os.path.exists(self.builtin):      # 올린 파일이 없거나 손상 → 내장 DB
+            err = self.error
+            self._load(self.builtin, True)
+            self.error = err or self.error
+
+    def _load(self, path: str, builtin: bool) -> None:
         try:
-            with open(self.path, "rb") as f:
+            with open(path, "rb") as f:
                 db = MMDB(f.read())
             db.lookup("8.8.8.8")
             self.db = db
             m = db.meta
             self.info = {"type": str(m.get("database_type", "")), "built": int(m.get("build_epoch") or 0),
-                         "ip_version": db.ip_version, "nodes": db.node_count, "size": os.path.getsize(self.path),
+                         "ip_version": db.ip_version, "nodes": db.node_count, "size": os.path.getsize(path), "builtin": builtin,
                          "description": (m.get("description") or {}).get("en", "") if isinstance(m.get("description"), dict) else ""}
+            if builtin:
+                self.info.update(type="DB-IP Country Lite", description="DB-IP.com")
         except (OSError, MMDBError, ValueError, IndexError, struct.error) as e:
             self.error = f"{type(e).__name__}: {e}"[:200]
 

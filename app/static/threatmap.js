@@ -151,9 +151,9 @@
     const tools = `<span class="tm-tools"><button class="tm-ic" data-act="map-reset" title="전체 보기">⌖</button><button class="tm-ic" data-act="map-png" title="PNG 저장">⎙</button></span>`;
     const rank = st.rank ? `<div class="tm-rank"><table class="tm-t"><thead><tr><th>국가</th><th>차단</th><th>탐지</th><th>허용</th><th>출발지</th></tr></thead><tbody>${m.countries.slice(0, 15).map(c => `<tr><td>${esc(cname(c.cc))}</td><td>${n(c.block)}</td><td class="${c.alert ? "bad" : ""}">${n(c.alert)}</td><td>${n(c.allow)}</td><td>${c.ips}</td></tr>`).join("") || '<tr><td colspan="5">없음</td></tr>'}</tbody></table>
       <table class="tm-t"><thead><tr><th>출발지 IP</th><th>국가</th><th>차단</th><th>탐지</th><th>출처</th><th>최근 서명·장비</th><th>마지막</th></tr></thead><tbody>${m.ips.slice(0, 25).map(r => `<tr><td>${ipBtn(r.ip)}</td><td>${esc(r.cc ? cname(r.cc) : r.fg_country || "?")}</td><td>${n(r.block)}</td><td class="${r.alert ? "bad" : ""}">${n(r.alert)}</td><td class="small">${esc(r.src.join(", "))}</td><td class="small">${esc(r.sig || r.dev || "")}</td><td class="small">${ago(r.last)}</td></tr>`).join("") || '<tr><td colspan="7">없음</td></tr>'}</tbody></table></div>` : "";
-    const geo = g.loaded ? "" : `<div class="tm-geo-warn">IP → 국가 DB(.mmdb)가 없어 FortiGate·Cloudflare 가 알려준 국가만 표시합니다 — 아래 '대시보드 설정'에서 DB-IP Lite 또는 GeoLite2 Country 파일을 올리세요${g.error ? ` (${esc(g.error)})` : ""}</div>`;
+    const geo = g.loaded ? "" : `<div class="tm-geo-warn">IP → 국가 DB 를 읽지 못해 FortiGate·Cloudflare 가 알려준 국가만 표시합니다 — 최신 버전을 다시 설치하면 내장 DB 가 복구됩니다${g.error ? ` (${esc(g.error)})` : ""}</div>`;
     return card("Firewall Map", `${geo}<div class="tm-mapwrap">${mapSvg(m)}<div class="tm-legend"><i class="block"></i>차단 <i class="alert"></i>탐지(통과) <i class="allow"></i>허용</div></div>
-      <div class="tm-foot">${n(t.flows)} 활성 출발지 · ${n(t.blocked_sources)} 차단 출발지 · ${n(t.below)} 임계 미만 · ${n(t.countries)}개국${t.unknown ? ` · 국가 미확인 ${n(t.unknown)}` : ""}${t.internal ? ` · 내부 ${n(t.internal)}` : ""} · <a href="#" data-act="rank">보안 순위 ${st.rank ? "▴" : "▾"}</a>${g.loaded ? ` <span class="tm-attr">${/dbip|db-ip/i.test(g.type + g.description) ? "IP 위치: DB-IP(CC BY 4.0)" : "IP 위치: " + esc(g.type)}</span>` : ""}</div>${rank}`, "tm-mapcard", tools);
+      <div class="tm-foot">${n(t.flows)} 활성 출발지 · ${n(t.blocked_sources)} 차단 출발지 · ${n(t.below)} 임계 미만 · ${n(t.countries)}개국${t.unknown ? ` · 국가 미확인 ${n(t.unknown)}` : ""}${t.internal ? ` · 내부 ${n(t.internal)}` : ""} · <a href="#" data-act="rank">보안 순위 ${st.rank ? "▴" : "▾"}</a>${g.loaded ? ` <span class="tm-attr">${/dbip|db-ip/i.test(g.type + g.description) ? '<a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a>' : "IP 위치: " + esc(g.type)}</span>` : ""}</div>${rank}`, "tm-mapcard", tools);
   }
 
   function blocksCard(d) {
@@ -210,6 +210,56 @@
   }
   const peerName = p => p.vm ? `<b>${esc(p.vm)}</b> <small class="muted">${esc([p.cluster, p.host].filter(Boolean).join(" · "))}</small>` : `<span class="muted">${p.kind === "internal" ? "내부 장비(인벤토리에 없음)" : "공인 IP"}</span>`;
   const dirTag = p => p.dir === "out" ? `<span class="tm-sev s1" title="내부에서 나가는 통신이 탐지됨 — 감염·유출 의심, 먼저 확인">나감</span>` : `<span class="tm-sev">들어옴</span>`;
+  // ---------------------------------------------------------------- 2.58.0 침해 의심·표적 상세·차단 승인·피드
+  const VD = {compromised: "침해 확인", benign: "오탐·정상 통신", handled: "조치 완료"};
+  const hostBtn = (ip, label) => `<button class="tm-ip" data-host="${esc(ip)}" title="이 장비의 공격·발신 이력">${esc(label || ip)}</button>`;
+  function caseRow(c, act = true) {
+    return `<div class="tm-case ${c.state === "open" ? "open" : ""}"><div><b>${c.state === "open" ? "침해 의심" : esc(VD[c.verdict] || "닫힘")}</b> ${hostBtn(c.peer, c.vm || c.peer)}${c.vm ? ` <code>${esc(c.peer)}</code>` : ""}${c.same_ip ? ' <span class="tm-sev s1">공격한 IP 와 같은 곳으로 발신</span>' : ""}
+      <small>들어옴 ${tm(c.in_ts)} · ${esc(c.in_sig || "")} ← ${esc(c.in_ip || "")}</small>
+      <small>나감 ${tm(c.out_ts)} · ${esc(c.out_sig || "")} → ${esc(c.out_ip || "")}${c.out_port ? ":" + esc(c.out_port) : ""} · ${c.out_blocked ? "차단됨" : '<b class="bad">통과됨</b>'} · 이후 ${n(c.hits)}건</small>
+      ${c.state !== "open" ? `<small>${tm(c.closed)} ${esc(c.closed_by || "")}${c.note ? " · " + esc(c.note) : ""}</small>` : ""}</div>
+      ${act && c.state === "open" && c.id && A.can("operate") ? `<button class="btn-sm" data-case="${c.id}">확인 결과 기록</button>` : ""}</div>`;
+  }
+  async function closeCase(id) {
+    const v = await A.modal({title: "침해 의심 확인 결과", ok: "기록하고 닫기", html: `<p class="modal-text">닫은 뒤 같은 장비에 새 공격이 통과하고 다시 밖으로 나가는 탐지가 있으면 새 건으로 올립니다.</p>`,
+      fields: [{id: "verdict", label: "판정", type: "select", options: Object.entries(VD), value: "benign"}, {id: "note", label: "확인 내용", type: "textarea"}]});
+    if (!v) return;
+    try { await A.api("POST", `/api/security/threats/cases/${id}/close`, v); A.ok("기록됨", VD[v.verdict]); st.hAt = 0; load(); } catch (e) { A.fail("기록 실패", e); }
+  }
+  async function hostDetail(ip) {
+    let r; try { r = await A.api("GET", `/api/security/threats/host?ip=${encodeURIComponent(ip)}&hours=168`); } catch (e) { return A.fail("표적 상세", e); }
+    const from = (Math.floor(Date.now() / 3600000) - r.hours + 1) * 3600, out = r.remotes.filter(x => x.dir === "out");
+    A.modal({title: `${r.vm || "내부 장비"} ${ip}`, ok: "", cancel: "닫기", wide: true, html: `<div class="tm-ipd"><p>${peerName(r)}</p>
+      ${out.length ? `<p class="tm-geo-warn">이 장비에서 밖으로 나가는 통신이 탐지됐습니다 — 프로세스와 최근 로그인 기록을 먼저 확인하세요.</p>` : ""}
+      ${r.cases.map(c => caseRow(c, false)).join("")}${bars(r.series, from, r.hours, 90)}
+      <table class="tm-t"><thead><tr><th>상대 IP</th><th>나라</th><th>방향</th><th>차단</th><th>통과</th><th>포트</th><th>최근 서명</th><th>마지막(시간대)</th></tr></thead><tbody>${r.remotes.map(x => `<tr><td><code>${esc(x.ip)}</code></td><td>${esc(x.cc ? cname(x.cc) : "?")}</td><td>${dirTag(x)}</td><td>${n(x.block)}</td><td class="${x.alert ? "bad" : ""}">${n(x.alert)}</td><td class="small">${esc(x.ports.slice(0, 8).join(", "))}</td><td class="small wrap">${esc(x.sig || "")}</td><td class="small">${tm(x.last)}</td></tr>`).join("") || '<tr><td colspan="8">최근 7일 기록 없음</td></tr>'}</tbody></table></div>`});
+  }
+  async function feedModal(shown) {
+    let r; try { r = await A.api("GET", "/api/security/feed"); } catch (e) { return A.fail("차단 피드", e); }
+    const c = r.config;
+    A.modal({title: "방화벽 차단 피드", ok: "", cancel: "닫기", wide: true, html: `<div class="tm-ipd tm-feed"><p class="modal-text">방화벽이 아래 주소를 주기적으로 읽어 갑니다. <b>포털은 방화벽에 접속하거나 설정을 바꾸지 않습니다.</b> 실제 차단은 방화벽에서 이 목록을 정책에 연결했을 때만 일어납니다.</p>
+      <div class="tm-form">
+        <label><span>피드</span><select data-f="enabled"><option value="0">끄기</option><option value="1" ${c.enabled ? "selected" : ""}>켜기</option></select></label>
+        <label><span>내보낼 IP</span><select data-f="mode"><option value="approved">승인한 IP 만(권장)</option><option value="auto" ${c.mode === "auto" ? "selected" : ""}>승인 + 기준 넘으면 자동</option></select></label>
+        <label><span>자동 기준: 최근 시간</span><input type="number" min="1" max="168" data-f="hours" value="${c.hours}"></label>
+        <label><span>자동 기준: 최소 건수</span><input type="number" min="10" data-f="min" value="${c.min}"></label>
+        <label class="wide"><span>가져갈 수 있는 주소(방화벽 관리 IP·대역)</span><input data-f="allow_from" value="${esc(c.allow_from.join(", "))}"></label></div>
+      <p><button class="btn-sm solid" data-fa="save">저장</button> <button class="btn-sm" data-fa="token">${r.has_token ? "주소 새로 만들기" : "피드 주소 만들기"}</button> <span class="small">지금 ${n(r.count)}개 내보냄</span></p>
+      ${shown ? `<p class="tm-url"><code>${esc(location.origin + shown)}</code><small>이 주소는 지금만 보입니다. 방화벽에 바로 넣으세요. FortiGate: Security Fabric › External Connectors › IP Address · pfSense/OPNsense: Firewall › Aliases › URL Table (IPs)</small></p>` : r.has_token ? '<p class="small muted">주소는 만들 때 한 번만 보입니다. 잊었으면 새로 만드세요(이전 주소는 즉시 무효).</p>' : ""}
+      <h5>가져간 방화벽 <small class="muted">서버 재시작 뒤</small></h5>${r.pulls.map(p => `<div class="small"><code>${esc(p.ip)}</code> ${ago(p.ts)} · ${n(p.n)}개 · ${n(p.count)}회</div>`).join("") || '<p class="small muted">아직 없음</p>'}
+      <h5>승인한 IP ${r.blocks.length}</h5><div class="tm-blist"><table class="tm-t"><tbody>${r.blocks.slice(0, 300).map(b => `<tr><td><code>${esc(b.ip)}</code></td><td>${esc(b.cc ? cname(b.cc) : "?")}</td><td class="small">${b.expires ? tm(b.expires) + " 까지" : "기한 없음"}</td><td class="small wrap">${esc(b.by || "")} ${esc(b.note || "")}</td><td>${b.held ? `<span class="bad small">내보내지 않음: ${esc(b.held)}</span>` : ""}</td><td><button class="btn-sm" data-unb="${esc(b.ip)}">해제</button></td></tr>`).join("") || "<tr><td>없음 — '차단 목록' 화면에서 고르세요</td></tr>"}</tbody></table></div></div>`,
+      onOpen: m => m.addEventListener("click", async e => {
+        const a = e.target.closest("[data-fa]"), u = e.target.closest("[data-unb]"); if (!a && !u) return;
+        const again = p => { m.querySelector("[data-x]").click(); setTimeout(() => feedModal(p), 50); };
+        try {
+          if (u) { await A.api("DELETE", "/api/security/threats/block", {ips: [u.dataset.unb]}); return again(shown); }
+          if (a.dataset.fa === "token") { const t = await A.api("POST", "/api/security/feed/token"); return again(t.path); }
+          const b = {}; $$("[data-f]", m).forEach(i => { b[i.dataset.f] = i.dataset.f === "enabled" ? i.value === "1" : i.type === "number" ? +i.value : i.value; });
+          await A.api("PUT", "/api/security/feed", b); A.ok("저장됨", "차단 피드"); again(shown);
+        } catch (err) { A.fail("차단 피드", err); }
+      })});
+  }
+
   function histCard() {
     const h = st.h;
     if (!h) return card("위협 이력", `<div class="tm-empty">불러오는 중</div>`, "tm-histcard");
@@ -221,11 +271,12 @@
     const out = h.targets.filter(t => t.dir === "out" && t.alert);
     return card(`위협 이력 <small>최근 ${h.days}일</small>`, `
       <div class="tm-hhead"><span>차단 <b>${n(h.now.block)}</b>${dl("block")}</span><span>통과한 탐지 <b class="${h.now.alert ? "bad" : ""}">${n(h.now.alert)}</b>${dl("alert")}</span><span class="small">${surge}</span>
-        <button class="btn-sm" data-act="blocklist">차단 목록 내보내기</button></div>
+        <button class="btn-sm" data-act="blocklist">차단 목록</button>${A.can("settings") ? '<button class="btn-sm" data-act="feed">방화벽 피드</button>' : ""}</div>
+      ${(h.cases || []).filter(c => c.state === "open").map(c => caseRow(c)).join("")}
       ${out.length ? `<p class="tm-geo-warn">내부에서 나가는 통신 중 막히지 않은 탐지가 있습니다: ${out.slice(0, 4).map(t => esc(t.vm || t.peer)).join(", ")} — 감염·유출 여부를 먼저 확인하세요.</p>` : ""}
       ${bars(h.series, h.from, h.days * 24)}
       <div class="tm-rank tm-hist2"><table class="tm-t"><thead><tr><th>표적·내부 발신</th><th>IP</th><th>방향</th><th>차단</th><th>통과</th><th>상대 IP</th><th>포트</th></tr></thead><tbody>
-        ${h.targets.slice(0, 12).map(t => `<tr><td>${peerName(t)}</td><td><code>${esc(t.peer)}</code></td><td>${dirTag(t)}</td><td>${n(t.block)}</td><td class="${t.alert ? "bad" : ""}">${n(t.alert)}</td><td>${n(t.ips)}</td><td class="small">${esc(t.ports.join(", "))}</td></tr>`).join("") || '<tr><td colspan="7">없음</td></tr>'}</tbody></table>
+        ${h.targets.slice(0, 12).map(t => `<tr><td>${peerName(t)}</td><td>${t.kind === "public" ? `<code>${esc(t.peer)}</code>` : hostBtn(t.peer)}</td><td>${dirTag(t)}</td><td>${n(t.block)}</td><td class="${t.alert ? "bad" : ""}">${n(t.alert)}</td><td>${n(t.ips)}</td><td class="small">${esc(t.ports.join(", "))}</td></tr>`).join("") || '<tr><td colspan="7">없음</td></tr>'}</tbody></table>
       <table class="tm-t"><thead><tr><th>공격 IP</th><th>나라</th><th>차단</th><th>통과</th><th>활동</th><th>최근 서명</th></tr></thead><tbody>
         ${h.ips.slice(0, 12).map(r => `<tr><td>${ipBtn(r.ip)}</td><td>${esc(r.cc ? cname(r.cc) : "?")}</td><td>${n(r.block)}</td><td class="${r.alert ? "bad" : ""}">${n(r.alert)}</td><td class="small">${r.days}일 · ${r.hours}시간대</td><td class="small wrap">${esc(r.sig || "")}</td></tr>`).join("") || '<tr><td colspan="6">없음</td></tr>'}</tbody></table></div>`, "tm-histcard");
   }
@@ -243,7 +294,7 @@
   }
 
   async function blocklist() {
-    const v = await A.modal({title: "차단 목록 내보내기", ok: "후보 보기", html: `<p class="modal-text">차단·탐지가 많은 외부 IP 를 파일로 만듭니다. <b>방화벽에는 적용하지 않습니다</b> — 검토 후 직접 넣으세요. 내부 대역, 설정의 허용 목록, 포털 로그인에 성공한 IP 는 자동으로 뺍니다.</p>`,
+    const v = await A.modal({title: "차단 목록", ok: "후보 보기", html: `<p class="modal-text">차단·탐지가 많은 외부 IP 를 골라 피드에 승인하거나 파일로 받습니다. <b>포털이 방화벽 설정을 바꾸지는 않습니다.</b> 내부 대역, 설정의 허용 목록, 포털 로그인에 성공한 IP 는 자동으로 뺍니다.</p>`,
       fields: [{id: "hours", label: "기간", type: "select", options: [[1, "1시간"], [24, "24시간"], [72, "3일"], [168, "7일"]], value: 24}, {id: "min", label: "차단+탐지 최소 건수", type: "number", value: 20}]});
     if (!v) return;
     const q = `hours=${+v.hours}&min=${Math.max(1, +v.min || 20)}`;
@@ -251,7 +302,18 @@
     const SK = {internal: "내부 대역", allow: "허용 목록", portal: "포털 로그인 성공", limit: "상한 초과", demo: "데모 값"}, sk = Object.entries(r.skipped).map(([k, c]) => `${SK[k] || k} ${c}`).join(" · ");
     A.modal({title: `차단 후보 ${r.items.length}개`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text">${sk ? `뺀 것: ${sk}. ` : ""}공유 회선(통신사 NAT·CDN)이면 정상 사용자도 막힐 수 있으니 허용 건수가 있는 IP 는 특히 확인하세요.</p>
       ${r.items.length ? `<p>${[["txt", "IP 목록(.txt)"], ["csv", "CSV"], ["fortigate", "FortiGate CLI"]].map(([f, l]) => `<a class="btn-sm" href="/api/security/threats/blocklist?${q}&fmt=${f}" download>${l}</a>`).join(" ")}</p>` : ""}
-      <div class="tm-blist"><table class="tm-t"><thead><tr><th>IP</th><th>나라</th><th>차단</th><th>통과한 탐지</th><th>허용</th><th>최근 서명</th></tr></thead><tbody>${r.items.slice(0, 200).map(x => `<tr><td><code>${esc(x.ip)}</code></td><td>${esc(x.cc ? cname(x.cc) : "?")}</td><td>${n(x.block)}</td><td>${n(x.alert)}</td><td class="${x.allow ? "bad" : ""}">${n(x.allow)}</td><td class="small">${esc(x.sig || "")}</td></tr>`).join("") || '<tr><td colspan="6">조건에 맞는 IP 가 없습니다</td></tr>'}</tbody></table></div>`});
+      ${r.items.length && A.can("settings") ? `<p class="tm-appr"><button class="btn-sm solid" data-appr>고른 IP 승인</button> <select data-days><option value="7">7일</option><option value="30" selected>30일</option><option value="90">90일</option><option value="0">기한 없음</option></select> <input data-note placeholder="사유(선택)" maxlength="200"></p>` : ""}
+      <div class="tm-blist"><table class="tm-t"><thead><tr><th><input type="checkbox" data-all title="모두"></th><th>IP</th><th>나라</th><th>차단</th><th>통과한 탐지</th><th>허용</th><th>최근 서명</th></tr></thead><tbody>${r.items.slice(0, 200).map(x => `<tr><td><input type="checkbox" data-pick="${esc(x.ip)}"></td><td><code>${esc(x.ip)}</code></td><td>${esc(x.cc ? cname(x.cc) : "?")}</td><td>${n(x.block)}</td><td>${n(x.alert)}</td><td class="${x.allow ? "bad" : ""}">${n(x.allow)}</td><td class="small">${esc(x.sig || "")}</td></tr>`).join("") || '<tr><td colspan="7">조건에 맞는 IP 가 없습니다</td></tr>'}</tbody></table></div>`,
+      onOpen: m => {
+        const all = m.querySelector("[data-all]"), ap = m.querySelector("[data-appr]");
+        if (all) all.onchange = () => $$("[data-pick]", m).forEach(i => { i.checked = all.checked; });
+        if (ap) ap.onclick = async () => {
+          const ips = $$("[data-pick]", m).filter(i => i.checked).map(i => i.dataset.pick);
+          if (!ips.length) return A.fail("승인", new Error("IP 를 고르세요"));
+          try { const res = await A.api("POST", "/api/security/threats/block", {ips, days: +m.querySelector("[data-days]").value, note: m.querySelector("[data-note]").value});
+            A.ok(`${res.added.length}개 승인`, "피드가 켜져 있으면 방화벽이 다음에 읽을 때 가져갑니다"); m.querySelector("[data-x]").click(); } catch (e) { A.fail("승인 실패", e); }
+        };
+      }});
   }
 
   function cfgHtml(d) {
@@ -271,11 +333,12 @@
         <label><span>급증 경보</span><select data-k="surge_enabled"><option value="1" ${c.surge_enabled ? "selected" : ""}>켜기</option><option value="0" ${c.surge_enabled ? "" : "selected"}>끄기</option></select></label>
         <label><span>급증 판정(평소의 몇 배)</span><input type="number" min="1.5" step="0.5" data-k="surge_factor" value="${c.surge_factor}"></label>
         <label><span>급증 최소 건수(60분)</span><input type="number" min="1" data-k="surge_min" value="${c.surge_min}"></label>
+        <label><span>침해 의심 판정 시간(공격 통과 뒤, 시간)</span><input type="number" min="1" max="168" data-k="case_hours" value="${c.case_hours}"></label>
         <label class="wide"><span>차단 목록에서 항상 뺄 IP·대역(쉼표 구분)</span><input data-k="allow_ips" value="${esc((c.allow_ips || []).join(", "))}"></label>
       </div><button class="btn-sm solid" data-act="save">저장</button>
-      <div class="tm-geo"><b>IP → 국가 DB</b> ${g.loaded ? `${esc(g.type)} · ${g.built ? new Date(g.built * 1000).toISOString().slice(0, 10) : ""} · ${(g.size / 1048576).toFixed(1)}MB <button class="btn-sm" data-act="geo-del">지우기</button>` : '<span class="muted">없음</span>'}
+      <div class="tm-geo"><b>IP → 국가 DB</b> ${g.loaded ? `${esc(g.type)} · ${g.built ? new Date(g.built * 1000).toISOString().slice(0, 10) : ""} · ${(g.size / 1048576).toFixed(1)}MB ${g.builtin ? '<span class="tm-src on">내장</span>' : '<button class="btn-sm" data-act="geo-del">지우고 내장 DB 사용</button>'}${g.error ? ` <span class="bad">올린 파일 오류: ${esc(g.error)}</span>` : ""}` : '<span class="muted">없음</span>'}
         <input type="file" accept=".mmdb" id="tm-geofile"> <button class="btn-sm" data-act="geo-up">올리기</button>
-        <p class="small muted">DB-IP 'IP to Country Lite'(무료, CC BY 4.0 — 화면에 출처 표시) 또는 MaxMind GeoLite2 Country 의 .mmdb 파일. 이 서버 안에서만 조회하고 IP 를 외부로 보내지 않습니다.</p></div></details>`;
+        <p class="small muted">따로 할 일은 없습니다. 내장 DB 는 버전 업데이트 때 함께 갱신됩니다. 더 새 DB-IP Lite·GeoLite2 Country(.mmdb)를 쓰고 싶을 때만 올리세요. 이 서버 안에서만 조회하고 IP 를 외부로 보내지 않습니다.</p></div></details>`;
   }
 
   function render() {
@@ -328,6 +391,8 @@
     b.addEventListener("click", async e => {
       const m = e.target.closest("[data-min]"); if (m) { st.min = +m.dataset.min; load(); return; }
       const ib = e.target.closest("[data-ip]"); if (ib) return ipDetail(ib.dataset.ip);
+      const hb = e.target.closest("[data-host]"); if (hb) return hostDetail(hb.dataset.host);
+      const cb = e.target.closest("[data-case]"); if (cb) return closeCase(cb.dataset.case);
       const t = e.target.closest("[data-tab]"); if (t) { st.tab = t.dataset.tab; render(); return; }
       const a = e.target.closest("[data-act]"); if (!a) return;
       e.preventDefault();
@@ -337,6 +402,7 @@
       else if (act === "map-reset") { st.vb = null; render(); }
       else if (act === "map-png") png();
       else if (act === "blocklist") blocklist();
+      else if (act === "feed") feedModal();
       else if (act === "save") {
         const body = {};
         $$(".tm-form [data-k]", b).forEach(i => { const k = i.dataset.k; body[k] = k === "nsx_enabled" || k === "surge_enabled" ? i.value === "1" : i.type === "number" ? +i.value : k === "watch_sids" || k === "allow_ips" ? i.value.split(/[\s,]+/).filter(Boolean) : i.value; });
