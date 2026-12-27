@@ -5673,5 +5673,12 @@ window.AIOPS_I18N_EN = {
 "적중": "Hits",
 "응답": "Response",
 "노린 대상": "Targets",
-"시간별 추이": "Hourly trend"
+"시간별 추이": "Hourly trend",
+"지금 할 일": "To do now",
+"노출 점검": "Exposure check",
+"고치는 명령": "Fix command",
+"고치는 방법": "How to fix",
+"7일 미루기": "Snooze 7 days",
+"인터넷에서 닿는 포트": "Ports reachable from the internet",
+"자동 차단": "Auto-block"
 };

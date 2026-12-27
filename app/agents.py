@@ -133,6 +133,15 @@ def normalize(it: dict, peer: str, sev_from_text) -> tuple[str, LogEvent | None,
                       if it.get(k) not in (None, "")})
         if isinstance(it.get("StringInserts"), list):                               # 2.61.0 언어와 무관한 원본 값(로그인 IP·계정 해석)
             attrs["SI"] = [_mask(str(x)[:1000])[:300] for x in it["StringInserts"][:30]]
+        if prov == "AIOps Posture" and str(it.get("EventID")) == "1002":                # 2.71.0 노출 점검 결과(JSON) — 짧은 요약만 로그로
+            try:
+                p = json.loads((attrs.get("SI") and str(it["StringInserts"][0])) or body)
+                if isinstance(p, dict):
+                    attrs["posture"] = p
+                    attrs.pop("SI", None)
+                    msg = "Windows 노출 점검 결과 수신"
+            except (ValueError, IndexError):
+                pass
         return "windows", LogEvent(source=src, connector="agent", message=msg[:8000], severity=sev, host=host,
                                    entity=str(it.get("Channel", "")), kind="log", ts=_ts(it), attrs=attrs), meta
     if "MESSAGE" in it or "PRIORITY" in it:                                       # journald
@@ -332,11 +341,13 @@ class AgentRegistry:
             it = self.items.get(k)
             if not it:
                 continue
+            self._dirty.add(k)                               # 저장에 실패하면 다음 주기에 다시
             await self.e.store.x("INSERT OR REPLACE INTO agents(host,kind,os,agent,role,peer,first_seen,last_seen,last_hb,vm,info,retired) "
                                  "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (k, it.get("kind"), it.get("os"), it.get("agent"), it.get("role"), it.get("peer"),
                                   it.get("first_seen"), it.get("last_seen"), it.get("last_hb"), it.get("vm"),
                                   json.dumps(it.get("info") or {}, ensure_ascii=False), int(it.get("retired") or 0)))
+            self._dirty.discard(k)
 
     async def retire(self, host: str) -> bool:
         it = self.items.get(host.lower())

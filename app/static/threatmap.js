@@ -25,6 +25,7 @@
     try {
       await loadWorld();
       if (!st.h || Date.now() - st.hAt > 60000) { st.hAt = Date.now(); A.api("GET", "/api/security/threats/history?days=90", undefined, {background: true}).then(h => { st.h = h; if (st.d && !st.edit) render(); }).catch(() => {}); }
+      A.api("GET", "/api/security/todo", undefined, {background: true}).then(t => { st.todo = t; const x = $("#tm-todo"); if (x) x.innerHTML = todoCard(); }).catch(() => {});
       st.d = await A.api("GET", `/api/security/dashboard?minutes=${st.min}&sensor=${encodeURIComponent(st.sensor)}`, undefined, {background: true});
     } catch (e) { $("#sec-dash").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (!st.edit) render();
@@ -284,6 +285,20 @@
     const t = $("#tm-cc .tm-scroll"), y = t ? t.scrollTop : 0; show(); const t2 = $("#tm-cc .tm-scroll"); if (t2) t2.scrollTop = y;
   }
 
+  // 2.71.0 지금 할 일 — 급한 순서. 해결되면 저절로 사라짐
+  const TLV = {crit: ["bad", "침입 확인"], bad: ["bad", "위험"], warn: ["warn", "주의"], info: ["", "참고"]};
+  function todoCard() {
+    const t = st.todo; if (!t) return "";
+    const L = t.items, max = st.todoAll ? L.length : 5, can = A.can("settings"), urgent = L.filter(i => i.level === "crit" || i.level === "bad").length;
+    const row = (i, h) => `<li class="${TLV[i.level][0]}"><span class="sd-sev ${TLV[i.level][0]}">${TLV[i.level][1]}</span><div><b>${esc(i.title)}</b> <span class="muted">${esc(i.where)}</span><small>${esc(i.why)}</small></div>
+      <span class="act">${h ? `<small class="muted">${new Date(i.until * 1000).toLocaleDateString("ko-KR")}까지</small>${can ? `<button class="btn-sm" data-mute="${esc(i.key)}" data-days="0">다시 보기</button>` : ""}` : `<button class="btn-sm solid" data-todo="${esc(i.go)}" data-name="${esc(i.name)}">${i.cmd ? "고치는 방법" : "열기"}</button>${can ? `<button class="btn-sm" data-mute="${esc(i.key)}" data-days="7" title="등급이 올라가면 그 전에도 다시 나옵니다">7일 미루기</button>` : ""}`}</span></li>`;
+    return `<section class="tm-card tm-todo ${urgent ? "bad" : ""}"><h4><span>지금 할 일 ${L.length ? `<small class="${urgent ? "bad" : ""}">${urgent ? `급함 ${urgent} · ` : ""}전체 ${L.length}</small>` : ""}</span></h4>
+      ${L.length ? `<ul>${L.slice(0, max).map(i => row(i)).join("")}</ul>` : '<p class="muted">지금 확인할 보안 문제가 없습니다.</p>'}
+      <div class="tm-foot">${L.length > 5 ? `<button class="btn-sm" data-act="todo-all">${st.todoAll ? "접기" : `${L.length - 5}개 더 보기`}</button>` : ""}${t.hidden.length ? `<button class="btn-sm" data-act="todo-hid">${st.todoHid ? "미룬 항목 닫기" : `미룬 항목 ${t.hidden.length}`}</button>` : ""}<span class="muted">Windows·FortiGate 설정과 공격 기록에서 찾은 것입니다. 고치면 다음 점검 때 사라집니다.</span></div>
+      ${st.todoHid && t.hidden.length ? `<ul class="hid">${t.hidden.map(i => row(i, true)).join("")}</ul>` : ""}</section>`;
+  }
+  const drawTodo = () => { const x = $("#tm-todo"); if (x) x.innerHTML = todoCard(); };
+
   function mapCard(d) {
     const m = d.map, t = m.totals, g = m.geoip;
     const tools = `<span class="tm-tools"><button class="tm-ic" data-act="map-reset" title="전체 보기">⌖</button><button class="tm-ic" data-act="map-png" title="PNG 저장">⎙</button></span>`;
@@ -485,6 +500,7 @@
     const d = st.d, act = document.activeElement, keep = act && act.matches && act.matches("[data-nq]") ? [act.selectionStart, act.selectionEnd] : null, tops = $$(".tm-scroll", $("#sec-dash")).map(x => x.scrollTop);
     const s = d.sources, on = Object.entries({suricata: "Suricata", filterlog: "pf filterlog", fortigate: "FortiGate", nsx: "NSX IDS/IPS", portal: "포털 외부 로그인", rest: "방화벽 REST"}).map(([k, l]) => `<span class="tm-src ${s[k] ? "on" : ""}">${l}</span>`).join("");
     $("#sec-dash").innerHTML = `<div class="tm-bar"><div class="inv-chips">${[15, 60, 360, 1440, d.config.history_days * 1440].filter((m, i, a) => a.indexOf(m) === i).map(m => `<button data-min="${m}" class="${st.min === m ? "on" : ""}">${m < 60 ? m + "분" : m > 1440 ? m / 1440 + "일" : m / 60 + "시간"}</button>`).join("")}</div><div class="tm-srcs">${on}</div></div>
+      <div id="tm-todo">${todoCard()}</div>
       <div class="tm-grid">
         <div class="tm-col1">${cpuCard(d)}${thermalCard(d)}</div>${ipsCard(d)}${trafficCard(d)}${mapCard(d)}${blocksCard(d)}${nsxCard(d)}${histCard()}
       </div>${A.can("settings") ? cfgHtml(d) : ""}`;
@@ -551,6 +567,8 @@
     const b = $("#sec-dash");
     b.addEventListener("click", async e => {
       const m = e.target.closest("[data-min]"); if (m) { st.min = +m.dataset.min; load(); if (st.cc) pickCc(st.cc); return; }
+      const td = e.target.closest("[data-todo]"); if (td) { const g = td.dataset.todo; if (g === "case") { const c = $("[data-case]", b); if (c) c.scrollIntoView({block: "center"}); return; } if (td.dataset.name) window.AIOPS_SECDETAIL.pick(g, td.dataset.name); return showTab(g); }
+      const mu = e.target.closest("[data-mute]"); if (mu) { try { await A.api("POST", "/api/security/todo/mute", {key: mu.dataset.mute, days: +mu.dataset.days}); st.todo = await A.api("GET", "/api/security/todo"); drawTodo(); } catch (x) { A.fail("미루기", x); } return; }
       const cp = e.target.closest("[data-ccpick]"); if (cp) { pickCc(cp.dataset.ccpick); $(".tm-mapcard").scrollIntoView({block: "nearest"}); return; }
       const ib = e.target.closest("[data-ip]"); if (ib) return ipDetail(ib.dataset.ip);
       const hb = e.target.closest("[data-host]"); if (hb) return hostDetail(hb.dataset.host);
@@ -566,6 +584,8 @@
       if (act === "reload") load();
       else if (act === "probe") probe(a);
       else if (act === "view") { st.view = st.view === "fg" ? "" : "fg"; render(); }
+      else if (act === "todo-all") { st.todoAll = !st.todoAll; drawTodo(); }
+      else if (act === "todo-hid") { st.todoHid = !st.todoHid; drawTodo(); }
       else if (act === "cc-close") pickCc("");
       else if (act === "rank") { st.rank = !st.rank; render(); }
       else if (act === "map-reset") { st.vb = null; render(); }

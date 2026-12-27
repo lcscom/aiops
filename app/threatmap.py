@@ -166,12 +166,14 @@ class ThreatHub:
         self.stats: Counter = Counter()
         from .threathist import ThreatHistory
         self.hist = ThreatHistory(self)                      # 2.56.0 이력·상세·표적·급증·차단 목록
+        from .sectodo import SecTodo
         from .threatresp import ThreatResponse
         self.own: set[str] = set()                           # 2.61.0 우리가 쓰는 공인 IP
         self._own_at = 0.0
         from .winsec import WinSec
         self.win = WinSec(self)
         self._win_loaded = False
+        self.todo = SecTodo(self)                            # 2.71.0 지금 할 일
         self.resp = ThreatResponse(self, feed)               # 2.58.0 침해 의심·승인 차단·방화벽 피드
 
     def configure(self, cfg: dict) -> None:

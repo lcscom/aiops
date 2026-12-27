@@ -85,6 +85,7 @@ class Store:
         self._alerts: list[tuple] = []
         self._wake = asyncio.Event()
         self._inflight = 0                               # 쓰기 중(트랜잭션 진행) 건수 — 지연 시에도 적체를 정확히 노출
+        self._tlock = threading.RLock()                  # 쓰기 연결을 실제 스레드 수준에서 하나씩(asyncio 락은 요청이 취소되면 먼저 풀림)
         self._conn = _open(path)
         self._conn.executescript(SCHEMA)
         self._conn.commit()
@@ -282,13 +283,17 @@ class Store:
         return cur.rowcount
 
     async def _run_write(self, fn):
+        def guarded():
+            with self._tlock:                                # 2.71.0 schema() 는 이벤트 루프 스레드에서 같은 연결을 쓴다 — 겹치면 "no transaction is active" 로 저장이 유실됨
+                return fn()
         async with self._lock:
-            return await asyncio.to_thread(fn)
+            return await asyncio.to_thread(guarded)
 
     # ------------------------------------------------------------------ 범용 헬퍼(다른 모듈 공용)
     def schema(self, script: str) -> None:
-        self._conn.executescript(script)
-        self._conn.commit()
+        with self._tlock:
+            self._conn.executescript(script)
+            self._conn.commit()
 
     async def x(self, sql: str, params: tuple | list = ()) -> int:
         """쓰기 1건 — lastrowid 반환(즉시 커밋, 읽기 연결에서 바로 보임)"""
@@ -421,8 +426,9 @@ class Store:
             self._backup_busy = False
 
     def _exec(self, sql, params=()):
-        self._conn.execute(sql, params)
-        self._conn.commit()
+        with self._tlock:
+            self._conn.execute(sql, params)
+            self._conn.commit()
 
     async def query_logs(self, since: float, until: float, source: str | None, q: str | None,
                          min_sev: list[str] | None, limit: int, host: str | None = None) -> list[dict]:

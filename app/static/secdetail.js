@@ -85,6 +85,7 @@
         <small>${d.exposed.misread.length ? `'${d.exposed.misread.map(x => esc(x.user)).join("', '")}' 처럼 글자 모양만 비슷한 이름도 시도했습니다. 원격 데스크톱 로그인 화면에 보이는 계정 목록을 자동으로 읽어 간 흔적일 수 있습니다. ` : ""}남은 방어는 비밀번호뿐입니다. ① 원격 데스크톱 포트를 VPN·허용 IP 로만 열기(포트 번호를 바꾼 것만으로는 막히지 않음) ② 네트워크 수준 인증(NLA) 켜기 ③ 계정 이름 바꾸기 순서로 막으세요.</small></div></div></div>` : ""}
       ${d.direct && d.attackers.some(a => a.ext) ? `<p class="tm-geo-warn"><b>이 서버는 공인 IP(${esc(d.ip)})가 직접 붙어 있습니다.</b> FortiGate 를 거치지 않으므로 '차단 승인'을 해도 이 서버로 오는 공격은 막히지 않습니다. 서버의 Windows 방화벽에서 원격 데스크톱 허용 주소를 제한하세요. <button class="btn-sm" data-wfw>방법 보기</button></p>` : ""}
       ${d.attackers.some(a => a.ext && !a.ok) ? `<p class="sd-abk ${d.autoblock.n ? "on" : ""}">${d.autoblock.n ? `<b>자동 차단 동작</b> 이 서버가 스스로 막은 주소 ${n(d.autoblock.n)}개 · 마지막 ${tm(d.autoblock.last)}` : "<b>3번 실패한 IP 를 서버가 스스로 차단하게 할 수 있습니다.</b>"} <button class="btn-sm" data-wab>${d.autoblock.n ? "관리 명령" : "자동 차단 설치"}</button></p>` : ""}
+      ${posture(d)}
       <div class="sd-tiles">${tile("지금 접속 중(RDP)", n(d.open.length), d.open.some(o => o.ext) ? "warn" : "", d.open.map(o => esc(o.user)).join(", "))}${tile("외부 로그인 성공", n(ext.length), ext.length ? "warn" : "", ext[0] ? `마지막 ${tm(ext[0].ts)}` : "")}${tile("로그인 실패(24시간)", n(h.fail24), h.fail24 > 100 ? "bad" : "", `공격 IP ${n(h.ips24)}개`)}
         ${tile("계정·서비스·로그 변경", n(d.events.length), d.events.some(e => ["critical", "error"].includes(e.sev)) ? "bad" : "", d.events[0] ? tm(d.events[0].ts) : "")}${tile("방화벽에서 막은 접속", fw ? n(fwin.reduce((a, r) => a + r.block, 0)) : "-", "", d.ip ? esc(d.ip) : "VM IP 를 찾지 못함")}</div>
       ${mapCard(d)}
@@ -95,6 +96,18 @@
       ${card("방화벽·IPS 가 본 이 서버", fw ? `${fwout.length ? `<p class="tm-geo-warn">이 서버에서 밖으로 나가는 통신이 탐지됐습니다: ${fwout.slice(0, 3).map(r => esc(r.ip)).join(", ")}</p>` : ""}${table(["상대", "방향", "차단", "통과", "포트", "서명"], fw.remotes.map(r => `<tr><td><code>${esc(r.ip)}</code> <small>${esc(cname(r.cc))}</small></td><td>${r.dir === "out" ? '<b class="bad">나감</b>' : "들어옴"}</td><td>${n(r.block)}</td><td class="${r.alert ? "bad" : ""}">${n(r.alert)}</td><td class="small">${esc(r.ports.slice(0, 6).join(", "))}</td><td class="small wrap">${esc(r.sig || "")}</td></tr>`), "차단·탐지 기록 없음")}` : '<p class="muted small">에이전트의 컴퓨터 이름과 같은 VM 을 vCenter 에서 찾지 못해 방화벽 기록과 연결하지 못했습니다.</p>')}</div>
       <details class="tm-cfg"><summary><b>수신 중인 로그</b> <span class="small muted">${Object.keys(d.channels).length}종 · 마지막 ${ago(d.last)}</span></summary><p class="small">${Object.entries(d.channels).map(([k, v]) => `${esc(k)} ${n(v)}`).join(" · ") || "서버 재시작 뒤 아직 없음"}</p>
         ${d.users.length ? `<p class="small"><b>많이 시도된 계정</b> ${d.users.map(u => esc(u[0])).join(", ")} — 실제로 있는 이름이면 바꾸거나 원격 로그인을 막으세요.</p>` : ""}</details>`;
+  }
+  // 2.71.0 노출 점검 — 에이전트가 1시간마다 읽어 보낸 설정
+  const LVN = {bad: "위험", warn: "주의", info: "참고"};
+  function posture(d) {
+    const p = d.posture;
+    if (!p) return card("노출 점검", `<p class="small">방화벽·원격 데스크톱·계정·백신 상태를 아직 받지 못했습니다. 설치 명령을 한 번 더 실행하면 1시간마다 읽기만 해서 보냅니다. <button class="btn-sm solid" data-inst="${esc(d.host)}">설치 명령 만들기</button></p>`);
+    const R = d.risks, bad = R.filter(r => r.level === "bad").length, pub = p.nics.filter(x => x.pub), old = Date.now() / 1000 - d.posture_ts > 6 * 3600, r = p.rdp;
+    const ports = pub.length ? (p.err.reach || p.err.listen ? '<span class="muted">확인 못 함</span>' : p.reach.length ? p.reach.map(x => `<code title="${esc(x.app)}">${x.port}</code>`).join(" ") : "없음") : "공인 IP 없음";
+    return card(`노출 점검 ${R.length ? `<small class="${bad ? "bad" : ""}">${bad ? `위험 ${bad} · ` : ""}확인할 것 ${R.length}</small>` : ""}`, `
+      ${R.length ? `<div class="sd-risks">${R.map((x, i) => `<div class="${x.level}"><span class="sd-sev ${x.level === "info" ? "" : x.level}">${LVN[x.level]}</span><div><b>${esc(x.title)}</b><small>${esc(x.why)}</small>${x.cmd ? `<details data-pcmd="${esc(x.key)}" ${st.pcmd === x.key ? "open" : ""}><summary>고치는 명령</summary><pre class="tm-cli">${esc(x.cmd)}</pre><button class="btn-sm" data-pcopy="${i}">복사</button> <span class="small muted">서버의 관리자 PowerShell 에서 직접 실행 · 포털은 실행하지 않음</span></details>` : ""}</div></div>`).join("")}</div>` : '<p class="muted">읽은 설정에서 문제를 찾지 못했습니다.</p>'}
+      <div class="sd-kv"><span>방화벽<b>${Object.entries(p.fw).map(([k, v]) => `${esc(k)} ${v ? "켜짐" : '<em class="bad">꺼짐</em>'}`).join(" · ") || "확인 못 함"}</b></span><span>원격 데스크톱<b>${r ? r.on ? `포트 ${r.port} · NLA ${r.nla ? "켜짐" : '<em class="bad">꺼짐</em>'}` : "꺼짐" : "확인 못 함"}</b></span><span>인터넷에서 닿는 포트<b>${ports}</b></span><span>자동 차단<b>${{on: "동작 중", trial: "시험 중", off: "멈춤", none: "없음"}[p.autoblock] || "없음"}</b></span><span>백신<b>${p.av ? p.av.rt ? "실시간 보호 켜짐" : '<em class="bad">실시간 보호 꺼짐</em>' : "확인 못 함"}</b></span><span>마지막 업데이트<b>${esc(p.patch || "확인 못 함")}</b></span><span>관리자<b>${esc(p.admins.map(x => x.split("\\").pop()).join(", ") || "확인 못 함")}</b></span><span>켜진 계정<b>${esc(p.users.map(u => u.name).join(", ") || "확인 못 함")}</b></span></div>
+      <p class="small ${old ? "bad" : "muted"}">${esc(p.os.name || "")} · ${ago(d.posture_ts)} 확인${old ? " — 점검이 멈춘 것 같습니다. 예약 작업 'AIOps Posture' 를 확인하세요" : " · 1시간마다"} · 닿는 포트는 이 서버의 방화벽 규칙으로 계산한 값이며 앞단 장비의 차단은 반영하지 않습니다</p>`);
   }
   async function autoblock() {
     let r; try { r = await A.api("GET", "/api/agents/autoblock"); } catch (e) { return A.fail("자동 차단", e); }
@@ -148,6 +161,8 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
     w.addEventListener("click", async e => {
       const h = e.target.closest("[data-wh]"), t = e.target.closest("[data-wd]"), i = e.target.closest("[data-inst]"), b = e.target.closest("[data-wblk]"), mine = e.target.closest("[data-wmine]"), wall = e.target.closest("[data-wall]"); if (e.target.closest("[data-wfw]")) return fwHelp();
       if (e.target.closest("[data-wab]")) return autoblock();
+      const pc = e.target.closest("[data-pcopy]"); if (pc && st.d) { const pre = pc.parentNode.querySelector("pre"); try { await navigator.clipboard.writeText(pre.textContent); pc.textContent = "복사됨"; } catch (_e) { getSelection().selectAllChildren(pre); pc.textContent = "선택됨 — Ctrl+C"; } return; }
+      const pd = e.target.closest("[data-pcmd] summary"); if (pd) st.pcmd = pd.parentNode.open ? "" : pd.parentNode.dataset.pcmd;
       const cc = e.target.closest("[data-wcc]"); if (cc) return pickCc(cc.dataset.wcc);
       if (e.target.closest("[data-wmapreset]")) { st.map.vb = null; return loadWin(); }
       if (h) { st.host = h.dataset.wh; st.map.cc = ""; loadWin(); } else if (t) { st.hours = +t.dataset.wd; loadWin(); } else if (i) install(i.dataset.inst);
@@ -157,6 +172,6 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
       else if (b) { try { const r = await A.api("POST", "/api/security/threats/block", {ips: [b.dataset.wblk], days: 30, note: `Windows 로그인 공격 — ${st.host}`}); const sk = Object.values(r.skipped)[0]; sk ? A.fail("승인하지 않음", new Error(sk)) : A.ok("차단 승인", "방화벽 피드를 연결했다면 방화벽이 다음에 읽을 때 적용됩니다"); loadWin(); } catch (x) { A.fail("승인 실패", x); } }
     });
     v.addEventListener("change", e => { if (e.target.matches("[data-devsel]")) { st.dev = e.target.value; loadDev(); } });
-    window.AIOPS_SECDETAIL = {win: loadWin, dev: loadDev};
+    window.AIOPS_SECDETAIL = {win: loadWin, dev: loadDev, pick: (k, v) => { if (k === "win") { st.host = v; st.map.cc = ""; } else st.dev = v; }};
   });
 })();

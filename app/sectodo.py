@@ -1,0 +1,68 @@
+"""2.71.0 보안 '지금 할 일' — Windows 노출 점검·침입 판정, FortiGate 설정, 침해 의심, 수집 공백을 급한 순서로 한 목록에.
+새로 판정하지 않고 각 기능의 결과를 모으기만 한다. 미룬 항목은 기한이 지나거나 등급이 올라가면 다시 나온다."""
+from __future__ import annotations
+
+import time
+from typing import Any
+
+SCHEMA = "CREATE TABLE IF NOT EXISTS sec_mute(key TEXT PRIMARY KEY, level TEXT, until REAL, by TEXT, ts REAL) WITHOUT ROWID;"
+ORDER = {"crit": 0, "bad": 1, "warn": 2, "info": 3}
+
+
+class SecTodo:
+    def __init__(self, hub):
+        self.hub, self.store = hub, hub.e.store
+        self.store.schema(SCHEMA)
+
+    async def items(self) -> list[dict[str, Any]]:
+        hub, out, now = self.hub, [], time.time()
+        add = lambda key, lv, where, title, why, go, cmd="", name="": out.append({"key": key, "level": lv, "where": where, "title": title, "why": why, "go": go, "cmd": cmd, "name": name})   # noqa: E731
+        for c in await hub.resp.cases("open", 20):
+            add(f"case:{c['id']}", "crit", c.get("vm") or c["peer"], "공격받은 장비가 밖으로 통신함", f"{c['in_ip']} 의 공격 뒤 {c['out_ip']} 로 나가는 통신이 탐지됐습니다{' (방화벽이 차단함)' if c.get('out_blocked') else ''}", "case")
+        o = await hub.win.overview()
+        for h in o["hosts"]:
+            n = h["host"]
+            if h["crit24"]:
+                add(f"win:{n}:crit", "crit", n, f"최근 24시간 위험 이벤트 {h['crit24']}건", "실패 뒤 로그인 성공, 로그 삭제, 악성코드처럼 침입이 의심되는 기록입니다. 본인이 한 일인지 확인하세요", "win", name=n)
+            for r in h["risks"]:
+                if r["level"] != "info":
+                    add(f"win:{n}:{r['key']}", r["level"], n, r["title"], r["why"], "win", r["cmd"], n)
+            a = h.get("agent")
+            if a and a["state"] not in ("ok", "retired"):
+                add(f"win:{n}:agent", "warn", n, "Windows 로그가 오지 않음", "이 서버의 공격과 로그인을 볼 수 없습니다. 서버가 켜져 있으면 fluent-bit 서비스를 확인하세요", "win", "Get-Service fluent-bit; Get-Content \"$env:ProgramData\\fluent-bit\\fluent-bit.log\" -Tail 30", n)
+            elif a and not h["posture_ts"]:
+                add(f"win:{n}:noposture", "info", n, "노출 점검을 받은 적 없음", "방화벽·계정 상태를 볼 수 없습니다. 설치 명령을 한 번 더 실행하면 1시간마다 점검합니다", "win", name=n)
+            elif h["posture_ts"] and now - h["posture_ts"] > 6 * 3600 and a:
+                add(f"win:{n}:oldposture", "info", n, f"노출 점검이 {int((now - h['posture_ts']) // 3600)}시간째 멈춤", "예약 작업 'AIOps Posture' 를 확인하세요. 지금 보이는 설정은 예전 값입니다", "win", name=n)
+        for v in o["public_vms"][:20]:
+            add(f"pub:{v['vm']}", "warn", v["vm"], "공인 IP 를 쓰는 Windows 인데 로그가 없음", "공격과 로그인을 볼 수 없습니다. 에이전트를 설치하세요", "win")
+        for c in getattr(hub.e, "connectors", []):
+            if getattr(c, "type", "") == "fortigate" and getattr(c, "fw", None) and hasattr(c, "risks"):
+                for r in c.risks():
+                    if r["level"] != "info":
+                        add(f"fg:{c.name}:{r['title'].split(':')[0][:80]}", r["level"], c.name, r["title"], r["why"], "dev", name=c.name)
+        out.sort(key=lambda x: ORDER[x["level"]])
+        return out
+
+    async def view(self) -> dict[str, Any]:
+        now = time.time()
+        mute = {r["key"]: r for r in await self.store.q("SELECT * FROM sec_mute WHERE until>?", (now,))}
+        items, hidden = [], []
+        for i in await self.items():
+            m = mute.get(i["key"])
+            if m and ORDER[i["level"]] >= ORDER.get(m["level"], 9):
+                hidden.append({**i, "until": m["until"], "by": m["by"]})
+            else:
+                items.append(i)
+        return {"items": items, "hidden": hidden, "now": now}
+
+    async def mute(self, key: str, days: int, by: str) -> None:
+        if not days:
+            await self.store.x("DELETE FROM sec_mute WHERE key=?", (key,))
+            return
+        i = next((x for x in await self.items() if x["key"] == key), None)
+        if not i:
+            raise KeyError(key)
+        await self.store.x("INSERT INTO sec_mute(key,level,until,by,ts) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET level=excluded.level,until=excluded.until,by=excluded.by,ts=excluded.ts",
+                           (key, i["level"], time.time() + days * 86400, by[:80], time.time()))
+        await self.store.x("DELETE FROM sec_mute WHERE until<?", (time.time() - 30 * 86400,))

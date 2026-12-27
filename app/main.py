@@ -2679,6 +2679,7 @@ async def ingest(req: Request):
 AGENT_DIR = Path(__file__).resolve().parent.parent / "deploy" / "agents"
 AGENT_FILES = {"install-linux.sh": AGENT_DIR / "linux" / "install-agent.sh",
                "install-windows.ps1": AGENT_DIR / "windows" / "install-agent.ps1",
+               "posture.ps1": AGENT_DIR / "windows" / "posture.ps1",
                "rdp-autoblock.ps1": AGENT_DIR / "windows" / "rdp-autoblock.ps1",
                "uninstall-linux.sh": AGENT_DIR / "linux" / "uninstall-agent.sh"}
 

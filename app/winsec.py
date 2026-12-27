@@ -10,17 +10,21 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import time
 from collections import Counter, OrderedDict, deque
 from typing import Any
 
+from . import winposture as WP
+from .agents import TOKEN_RX
 from .models import LogEvent
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS win_event(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, host TEXT, kind TEXT, user TEXT, ip TEXT, sev TEXT, eid INTEGER, msg TEXT);
 CREATE INDEX IF NOT EXISTS ix_win_event ON win_event(host, ts);
 CREATE TABLE IF NOT EXISTS win_trust(host TEXT, ip TEXT, by TEXT, ts REAL, PRIMARY KEY(host, ip)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS win_posture(host TEXT PRIMARY KEY, ts REAL, body TEXT);
 CREATE TABLE IF NOT EXISTS win_fail(hr INTEGER, host TEXT, ip TEXT, n INTEGER, users TEXT, PRIMARY KEY(hr, host, ip)) WITHOUT ROWID;
 """
 KEEP_DAYS = 35
@@ -117,6 +121,9 @@ class WinSec:
         self.pf: dict[tuple, list] = {}                 # (시, 호스트, ip) → [n, 계정들]
         self.flags: dict[str, float] = {}
         self.trust: set[tuple] = set()                  # (호스트, ip) 본인 접속으로 확인
+        self.posture: dict[str, tuple[float, dict]] = {}   # 호스트(소문자) → (시각, 노출 점검)
+        self.pdirty: set[str] = set()
+        self.expo: dict[str, tuple[float, list]] = {}
         self.blocks: OrderedDict = OrderedDict()        # ScriptBlock ID → 자동 생성 여부(나뉘어 오는 뒷부분 처리)
         self.recent: dict[str, tuple] = {}              # 4624 와 LSM 21 이 같은 로그인을 두 번 말함
 
@@ -133,6 +140,9 @@ class WinSec:
         h["last"] = time.time()
         h["events"] += 1
         h["chan"][str(a.get("Channel") or "?")[:80]] += 1
+        if isinstance(a.get("posture"), dict):
+            self._posture(ev, a.pop("posture"))
+            return ev
         d = decode(ev)
         if not d:
             return ev
@@ -154,6 +164,20 @@ class WinSec:
         self.flags[fp] = now
         self.hub._push(LogEvent(source=ev.source, connector="winsec", host=ev.host, entity=f"security/{cat}", kind="security", severity=sev, message=msg,
                                 attrs={"tm_synthetic": 1, "win_synthetic": 1, "force_anomaly": 1, "category": cat, "fp": fp, **extra}))
+
+    def _posture(self, ev: LogEvent, raw: dict) -> None:
+        """2.71.0 1시간마다 오는 설정 점검 — 지난번과 비교해 나빠진 것은 경보"""
+        k, p = ev.host.lower(), WP.clean(raw)
+        ev.attrs["no_anomaly"] = 1
+        old = self.posture.get(k)
+        if old and ev.ts <= old[0]:
+            return
+        self.posture[k] = (ev.ts, p)
+        self.pdirty.add(k)
+        if old:
+            for sev, msg in WP.changes(old[1], p):
+                self._add(ev, "posture", "", "", sev, 1002, f"설정 변경: {msg}")
+                self._alert(ev, sev, "exposure", f"win-posture|{k}|{msg}", f"{ev.host}: {msg}", every=3600)
 
     def _who(self, ip: str) -> str:
         o, cc = self.hub.owner.label(ip), self.hub.geo.country(ip)
@@ -275,10 +299,16 @@ class WinSec:
     async def load(self) -> None:
         cut = time.time() - 7 * 86400
         self.trust = {(r["host"].lower(), r["ip"]) for r in await self.store.q("SELECT host, ip FROM win_trust")}
+        for r in await self.store.q("SELECT host, ts, body FROM win_posture"):
+            try:
+                self.posture.setdefault(r["host"], (r["ts"], WP.clean(json.loads(r["body"]))))
+            except ValueError:
+                pass
         # 2.66.0 이전 버전이 '높음'으로 남긴 Windows 모듈 자동 생성 코드 정리(원문 로그는 그대로)
         await self.store.x("DELETE FROM win_event WHERE kind='powershell' AND sev='error' AND (msg LIKE '%cmdletization%' OR msg LIKE '%Set-StrictMode -Off } catch { }%$script:MyModule%' OR (msg LIKE '%텍스트를 만드는 중(%' AND msg NOT LIKE '%텍스트를 만드는 중(1/%'))")
         await self.store.x("UPDATE win_event SET sev='info' WHERE kind='powershell' AND msg LIKE '%$f=Join-Path $PWD ''install-agent.ps1''%'")
         await self.store.x("UPDATE win_event SET sev='info' WHERE kind='service' AND msg LIKE '%Fluent Bit (VCF AIops agent)%fluent-bit.exe%'")
+        await self._scrub()
         for r in await self.store.q("SELECT host, user, ip, MAX(ts) ts FROM win_event WHERE kind='login' AND ts>? GROUP BY host, user, ip", (time.time() - KEEP_DAYS * 86400,)):
             h = self._host(r["host"])
             if r["ip"] and not self.hub.local(r["ip"]):
@@ -286,6 +316,18 @@ class WinSec:
                 h["ext_login"] = max(h["ext_login"], r["ts"])
         for r in await self.store.q("SELECT host, ip, SUM(n) n, MAX(hr)*3600+3599 last FROM win_fail WHERE hr>? GROUP BY host, ip ORDER BY last DESC LIMIT 20000", (int(cut // 3600),)):
             self._host(r["host"])["fails"].setdefault(r["ip"], {"n": r["n"], "last": min(time.time(), r["last"]), "users": set()})
+
+    async def _scrub(self) -> None:
+        """2.71.0 2.66.0 이전에 설치 명령째 저장된 AIOps 토큰을 저장된 로그에서도 가림(Windows 관제가 생긴 2.61.0 이후 로그만, 여러 번 돌아도 같음)"""
+        try:
+            for src in ("vm", "baremetal"):
+                rows = await self.store.q("SELECT rowid rid, message, attrs FROM logs WHERE source=? AND ts>? AND (instr(message,'-Token aiops_')>0 OR instr(attrs,'-Token aiops_')>0) LIMIT 5000", (src, 1798297200))
+                ch = [(TOKEN_RX.sub("aiops_(가림)", r["message"] or ""), TOKEN_RX.sub("aiops_(가림)", r["attrs"] or ""), r["rid"]) for r in rows]
+                await self.store.xm("UPDATE logs SET message=?, attrs=? WHERE rowid=?", ch)
+            rows = await self.store.q("SELECT id, msg FROM win_event WHERE instr(msg,'aiops_')>0")
+            await self.store.xm("UPDATE win_event SET msg=? WHERE id=?", [(m, r["id"]) for r in rows if (m := TOKEN_RX.sub("aiops_(가림)", r["msg"])) != r["msg"]])
+        except Exception as e:  # noqa: BLE001
+            print(f"[winsec] 토큰 가림 건너뜀: {type(e).__name__}: {e}", flush=True)
 
     async def set_trust(self, host: str, ip: str, on: bool, by: str) -> None:
         """이 서버에 이 주소로 들어온 것은 본인 — 실패 몇 번 뒤 성공해도 '침입 의심'으로 올리지 않음(10회 이상이면 계속 경보)"""
@@ -349,8 +391,12 @@ class WinSec:
         await self.store.xm("INSERT INTO win_event(ts,host,kind,user,ip,sev,eid,msg) VALUES(?,?,?,?,?,?,?,?)", nw)
         await self.store.xm("INSERT INTO win_fail(hr,host,ip,n,users) VALUES(?,?,?,?,?) ON CONFLICT(hr,host,ip) DO UPDATE SET n=n+excluded.n, users=CASE WHEN length(users)>400 THEN users ELSE users||','||excluded.users END",
                             [(k[0], k[1], k[2], v[0], ",".join(sorted(v[1]))) for k, v in pf.items()])
+        pd, self.pdirty = self.pdirty, set()
+        await self.store.xm("INSERT INTO win_posture(host,ts,body) VALUES(?,?,?) ON CONFLICT(host) DO UPDATE SET ts=excluded.ts, body=excluded.body",
+                            [(k, self.posture[k][0], json.dumps(self.posture[k][1], ensure_ascii=False)) for k in pd if k in self.posture])
 
     async def prune(self, now: float) -> None:
+        await self.store.x("DELETE FROM win_posture WHERE ts<?", (now - KEEP_DAYS * 86400,))
         await self.store.x("DELETE FROM win_event WHERE ts<?", (now - KEEP_DAYS * 86400,))
         await self.store.x("DELETE FROM win_fail WHERE hr<?", (int(now // 3600) - KEEP_DAYS * 24,))
         self.flags = {k: t for k, t in self.flags.items() if now - t < 86400}
@@ -362,6 +408,9 @@ class WinSec:
         h24 = int(now // 3600) - 23
         fl = {r["host"]: r for r in await self.store.q("SELECT host, SUM(n) n, COUNT(DISTINCT ip) ips FROM win_fail WHERE hr>=? GROUP BY host", (h24,))}
         ex = {r["host"]: r for r in await self.store.q("SELECT host, SUM(kind='login') ok, SUM(sev='critical') crit, SUM(sev='error') err, MAX(CASE WHEN kind='login' THEN ts END) last FROM win_event WHERE ts>? GROUP BY host", (now - 86400,))}
+        for r in await self.store.q("SELECT host, ip, COUNT(*) n FROM win_event WHERE ts>? AND sev='critical' AND kind='login' GROUP BY host, ip", (now - 86400,)):
+            if (r["host"].lower(), r["ip"]) in self.trust:          # 2.71.0 나중에 '내 접속'으로 확인한 로그인은 위험에서 뺌
+                ex[r["host"]]["crit"] -= r["n"]
         names = set(self.hosts) | {r["host"] for r in await self.store.q("SELECT DISTINCT host FROM win_event UNION SELECT DISTINCT host FROM win_fail")}
         ag = {}
         reg = getattr(self.e, "agents", None)
@@ -375,11 +424,25 @@ class WinSec:
         for n in names:
             h, f, x = self.hosts.get(n) or {}, fl.get(n) or {}, ex.get(n) or {}
             out.append({"host": n, "ip": self.hub.host_ip(n), "last": h.get("last") or 0, "open": [o for o in (h.get("open") or {}).values()], "fail24": f.get("n") or 0, "ips24": f.get("ips") or 0,
-                        "ok24": x.get("ok") or 0, "crit24": x.get("crit") or 0, "err24": x.get("err") or 0, "last_login": x.get("last"), "channels": dict((h.get("chan") or Counter()).most_common(12)), "events": h.get("events") or 0, "agent": agl.get(n.lower()), "nolog": not h.get("events") and not f and not x})
+                        "ok24": x.get("ok") or 0, "crit24": x.get("crit") or 0, "err24": x.get("err") or 0, "last_login": x.get("last"), "channels": dict((h.get("chan") or Counter()).most_common(12)), "events": h.get("events") or 0, "agent": agl.get(n.lower()), "nolog": not h.get("events") and not f and not x, **await self.exposure(n)})
         out.sort(key=lambda r: (-r["crit24"], -r["err24"], -r["fail24"]))
         seen = {n.split(".")[0].lower() for n in names}
         miss = [v for v in self.hub.public_vms() if v["vm"].split(".")[0].lower() not in seen and (v.get("hostname") or "").split(".")[0].lower() not in seen]
         return {"hosts": out, "public_vms": miss, "now": now}
+
+    async def exposure(self, host: str, exposed: list[str] | None = None) -> dict[str, Any]:
+        x = self.posture.get(host.lower())
+        if not x:
+            return {"posture_ts": 0, "risks": []}
+        if exposed is None:
+            c = self.expo.get(host.lower())
+            exposed = c[1] if c and time.time() - c[0] < 3600 else None
+            if exposed is None:
+                rows = await self.store.q("SELECT ip, GROUP_CONCAT(users) users FROM win_fail WHERE host=? AND hr>=? GROUP BY ip ORDER BY SUM(n) DESC LIMIT 100", (host, int(time.time() // 3600) - 167))
+                exposed = [a["user"] for a in (await self._exposed(host, [{"ip": r["ip"], "ext": not self.hub.local(r["ip"]), "ok": None, "_all": (r["users"] or "").split(",")} for r in rows]))["accounts"]]
+                self.expo[host.lower()] = (time.time(), exposed)
+        hit = sum(1 for ip, f in ((self.hosts.get(host) or {}).get("fails") or {}).items() if time.time() - f["last"] < 86400 and not self.hub.local(ip))
+        return {"posture_ts": x[0], "risks": WP.risks(x[1], hit > 0, exposed)}
 
     async def detail(self, host: str, hours: int = 168) -> dict[str, Any]:
         await self.flush()
@@ -425,5 +488,5 @@ class WinSec:
         for x in vip:                                    # NAT 앞(공인 IP)에서 막힌 것도 이 서버를 노린 것
             fw["remotes"] += (await self.hub.resp.host(x, min(hours, 168)))["remotes"]
         return {"host": host, "ip": " · ".join([ip, *vip]) if ip else "", "hours": hours, "from": h0 * 3600, "series": [[k * 3600, *v] for k, v in sorted(ser.items())], "attackers": atk, "users": us.most_common(15),
-                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "autoblock": {"n": len(auto), "last": max(auto.values(), default=0)}, "map": await self._geo(host, h0, okip, blk, isauto), "direct": direct,
+                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "posture": (self.posture.get(host.lower()) or (0, None))[1], **await self.exposure(host, [a["user"] for a in exposed["accounts"]]), "autoblock": {"n": len(auto), "last": max(auto.values(), default=0)}, "map": await self._geo(host, h0, okip, blk, isauto), "direct": direct,
                 "open": [{**o, **tag(o["ip"])} for o in (h.get("open") or {}).values()], "last": h.get("last") or 0, "channels": dict((h.get("chan") or Counter()).most_common(20)), "firewall": fw}

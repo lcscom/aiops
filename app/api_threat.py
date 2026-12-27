@@ -58,6 +58,25 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
             raise HTTPException(404, "로그를 받은 적 없는 서버입니다")
         return await HUB.win.detail(host, max(1, min(840, hours)))
 
+    @r.get("/api/security/todo")
+    async def sec_todo():
+        """2.71.0 지금 할 일 — 보안 기능의 판정을 급한 순서로 모음"""
+        return await HUB.todo.view()
+
+    @r.post("/api/security/todo/mute")
+    async def sec_todo_mute(request: Request):
+        """항목 미루기(0 = 다시 보이기). 등급이 올라가면 기한 전에도 다시 나옴"""
+        b = await _json(request)
+        key, days = str(b.get("key") or "")[:300], b.get("days")
+        if not key or days not in (0, 1, 7, 30):
+            raise HTTPException(400, "key 와 days(0·1·7·30)가 필요합니다")
+        try:
+            await HUB.todo.mute(key, days, who(request).get("user", ""))
+        except KeyError:
+            raise HTTPException(404, "이미 해결됐거나 없는 항목입니다") from None
+        await audit(request, "security.todo.mute", key, detail={"days": days})
+        return {"ok": True}
+
     @r.post("/api/security/windows/trust")
     async def win_trust(request: Request):
         """2.66.0 이 서버에 이 주소로 접속한 것은 본인이라고 표시·해제"""

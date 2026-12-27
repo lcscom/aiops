@@ -288,4 +288,18 @@ if ($before) {
     }
     if ($got.events -gt $before.events) { Ok "이벤트 로그 도착 확인($($got.events - $before.events)건)" } else { Ok "연결 확인(하트비트). 이벤트는 새로 생기는 대로 전송됩니다" }
 }
+# ---------------------------------------------------------------- 노출 점검(읽기만) — 방화벽·원격 데스크톱·계정·백신 상태를 1시간마다 로그로
+if (-not $NoSecurityLog) {
+    Step "노출 점검 등록(1시간마다, 읽기만)"
+    $saved = [Net.WebRequest]::DefaultWebProxy
+    try {
+        if (-not $UseProxy) { [Net.WebRequest]::DefaultWebProxy = $null }
+        $pf = Join-Path $DataDir 'posture.ps1'
+        Invoke-WebRequest -UseBasicParsing -Uri "$Server/agents/posture.ps1" -OutFile $pf -TimeoutSec 20
+        & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $pf -Register
+        if ($LASTEXITCODE) { throw "등록 실패($LASTEXITCODE)" }
+        Ok "등록 완료 · 첫 결과는 1~2분 뒤 보안 › Windows 로그인·침입 에 표시"
+    } catch { Write-Host "  ! 노출 점검을 등록하지 못했습니다(로그 수집은 정상): $($_.Exception.Message)" -ForegroundColor Yellow }
+    finally { [Net.WebRequest]::DefaultWebProxy = $saved }
+}
 Write-Host "`n  ✔ 완료 — AIOps 화면 › VM·서버 에이전트 에서 '$hostName' 가 1분 내 '정상'으로 표시되는지 확인하세요." -ForegroundColor Green
