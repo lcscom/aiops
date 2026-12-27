@@ -24,7 +24,7 @@ bad: list[str] = []
 
 
 def ok(c, m, extra=""):
-    print(("ok   " if c else "FAIL ") + m, "" if c else extra, flush=True)
+    print(f"{time.strftime('%H:%M:%S')} " + ("ok   " if c else "FAIL ") + m, "" if c else extra, flush=True)
     if not c:
         bad.append(m)
 
@@ -87,7 +87,10 @@ def server():
 
 def agent():
     print("\n== 에이전트 설치(포털이 만든 명령 그대로)")
-    ps("New-NetIPAddress -InterfaceAlias (Get-NetRoute 0.0.0.0/0 | Select -First 1).InterfaceAlias -IPAddress 203.0.113.7 -PrefixLength 32 -SkipAsSource $true | Out-Null; Start-Sleep 5")     # 공인 IP 가 직접 붙은 서버 흉내
+    # 공인 IP 가 직접 붙은 서버 흉내 — 러너의 인터넷 카드(DHCP)에 넣으면 연결이 끊기므로 기본 경로가 아닌 가상 카드에만
+    ps("""$main=(Get-NetRoute 0.0.0.0/0 | select -First 1).ifIndex
+$n=Get-NetAdapter -IncludeHidden | ? { $_.Status -eq 'Up' -and $_.ifIndex -ne $main -and $_.InterfaceDescription -match 'Hyper-V Virtual Ethernet|KM-TEST' } | select -First 1
+"가상 카드: $($n.Name)"; if($n){ New-NetIPAddress -InterfaceIndex $n.ifIndex -IPAddress 203.0.113.7 -PrefixLength 24 | Out-Null }; Start-Sleep 4; Get-NetIPAddress -AddressFamily IPv4 | ft InterfaceAlias,IPAddress,PrefixOrigin | Out-String""", show=True)
     r = api("POST", "/api/agents/enroll", {"kind": "vm", "role": "public", "days": 1, "public": True})
     rc, o = ps(r["windows"], 600, True)
     ok(rc == 0 and "도착 확인 실패" not in o and ("이벤트 로그 도착 확인" in o or "연결 확인(하트비트)" in o), "설치 명령 성공 · 서비스가 보낸 데이터 도착")
