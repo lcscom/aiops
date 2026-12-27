@@ -463,8 +463,8 @@ class FortiGateConnector(Connector):
         if (w.get("state") or {}).get("default_password"):
             add("bad", "관리자가 기본 비밀번호 사용", "바로 바꾸세요")
         for v in w.get("vips") or []:
-            p = str(v["port"] or "")
-            if not v["off"] and (not p or any(lo <= q <= hi for q in (22, 23, 445, 1433, 3306, 3389, 5900, 5985) for lo, hi in [_rng(p)])):
+            p, mp = str(v["port"] or ""), str(v.get("mport") or "")      # 2.67.0 바깥 포트를 바꿔도 안쪽이 관리 포트면 같은 위험
+            if not v["off"] and (not p or any(lo <= q <= hi for q in (22, 23, 445, 1433, 3306, 3389, 5900, 5985) for lo, hi in [_rng(p), *([_rng(mp)] if mp else [])])):
                 add("bad" if p else "warn", f"공인 IP {v['ext']} → {v['map']} {'포트 ' + p if p else '전체 포트'} 공개", f"VIP '{v['name']}'. " + ("관리·DB 포트가 인터넷에 열려 있습니다" if p else "정책에서 허용한 포트가 모두 열립니다 — 연결된 정책의 서비스를 확인하세요"))
         pol = {p["id"]: p for p in w.get("policies") or []}
         x = [p for p in pol.values() if p["id"] and p.get("action") == "accept" and p.get("status") != "disable" and not p["hits"] and not p["bytes"]]

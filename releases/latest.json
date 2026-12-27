@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.66.0",
- "created": "2026-12-27T23:17:21+0900",
- "sha256": "8dac5604d148f786490ed4b1fe6cd035fb6fbaf4d856480c82f07546f21aad01",
- "size": 66572042,
+ "version": "2.67.0",
+ "created": "2026-12-27T23:29:39+0900",
+ "sha256": "6834b21cd21c359be33fa464112a67dafc35a4bd4f10e6bc9256fc8bbabb0cfb",
+ "size": 66573378,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.66.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.67.0.tgz.part00",
    "size": 26214400,
-   "sha256": "d780a37f057fd79e687fff9bf132352fb7f729b3a17dc69edc68ac91413f3146"
+   "sha256": "613af271bea40d77da3249b6005a98ba96b7f3f6d4c855316bce8c52fd9d43f2"
   },
   {
-   "name": "vcf-aiops-patch-2.66.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.67.0.tgz.part01",
    "size": 26214400,
-   "sha256": "0904676596bf7911508f8b0909cc0b1ef117e9305697bf73e6958b4b34942cf7"
+   "sha256": "70911b9e94c130c81c352739b7b0e2d8330c8363f94dc5eb64a52296977a4f3f"
   },
   {
-   "name": "vcf-aiops-patch-2.66.0.tgz.part02",
-   "size": 14143242,
-   "sha256": "ab0f379ef6514a0e93c02a7fa8b7cc8fa33273f542eabafc8ee12c9a72d058f1"
+   "name": "vcf-aiops-patch-2.67.0.tgz.part02",
+   "size": 14144578,
+   "sha256": "ae837933522624033139532e70f64188969bc8cebf0620f663ee222862aa0a9b"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.67.0",
+   "title": "공인 IP 가 직접 붙은 서버 구분"
+  },
   {
    "version": "2.66.0",
    "title": "Windows 침입 판정 정확도: PowerShell 오탐 제거·계정 이름 노출·본인 접속 표시"
@@ -99,10 +103,6 @@
   {
    "version": "2.48.2",
    "title": "외부 보안 점검 지적 반영(로그인 전 공개 파일·HTTP→HTTPS·SSO MFA 토큰)"
-  },
-  {
-   "version": "2.48.1",
-   "title": "Ubuntu 24.04 / 26.04 원클릭 배포(deploy.sh · 배포 zip) · Python 3.14 호환"
   }
  ]
 }

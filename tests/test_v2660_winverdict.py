@@ -84,3 +84,18 @@ def test_trusted_ip_and_exposed_accounts(tmp_path):
     asyncio.run(w.set_trust("web01", mine, False, "admin"))
     assert not any(x["mine"] for x in _detail(h)["attackers"])
     assert (("web01", mine)) not in w.trust
+
+
+def test_direct_public_ip_and_remapped_port(tmp_path):
+    """2.67.0 공인 IP 직접 연결은 FortiGate 로 못 막음 · 포트를 바꿔 공개해도 위험"""
+    from types import SimpleNamespace as NS
+    from test_v2590_forti_nsx import _forti, _poll
+    e, h = _hub(tmp_path)
+    e.connectors = [NS(type="vcenter", name="vc", topology={"vms": {"web01": {"ips": ["8.8.4.4", "10.0.0.5"], "os": "Windows"}, "in01": {"ips": ["10.0.0.6"], "os": "Windows"}}})]
+    h.win.handle(_fail())
+    h.win.handle(_fail(host="in01"))
+    assert _detail(h)["direct"] is True and asyncio.run(h.win.detail("in01"))["direct"] is False
+    f = _forti()
+    _poll(f)
+    f.fw["vips"] = [{"name": "x", "ext": "203.0.113.20", "map": "10.0.0.6", "port": "50000", "mport": "3389", "proto": "tcp", "off": False}]
+    assert any("50000" in r["title"] and r["level"] == "bad" for r in f.risks())

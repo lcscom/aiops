@@ -177,7 +177,7 @@ class WinSec:
             self.hub.record(d["ip"], "block", "windows", sig=f"Windows 로그인 실패({d['how']})", dev=ev.host)
             t = self.hub.host_ip(ev.host)
             if t:
-                self.hub.hist.pair(d["ip"], t, "3389" if "원격" in d["how"] else "", True, 0)
+                self.hub.hist.pair(d["ip"], t, "RDP" if "원격" in d["how"] else "", True, 0)
         if old:
             return None
         w = h["win"]
@@ -376,10 +376,14 @@ class WinSec:
             r.update(tag(r["ip"]), mine=(host.lower(), r["ip"]) in self.trust)
         ip = self.hub.host_ip(host)
         h = self.hosts.get(host) or {}
+        try:                                             # 2.67.0 공인 IP 가 VM 에 직접 붙음 = FortiGate 를 거치지 않아 차단 피드가 듣지 않음
+            direct = bool(ip) and ipaddress.ip_address(ip).is_global
+        except ValueError:
+            direct = False
         fw = await self.hub.resp.host(ip, min(hours, 168)) if ip else None
         vip = self.hub.vip_of(ip) if ip else []
         for x in vip:                                    # NAT 앞(공인 IP)에서 막힌 것도 이 서버를 노린 것
             fw["remotes"] += (await self.hub.resp.host(x, min(hours, 168)))["remotes"]
         return {"host": host, "ip": " · ".join([ip, *vip]) if ip else "", "hours": hours, "from": h0 * 3600, "series": [[k * 3600, *v] for k, v in sorted(ser.items())], "attackers": atk, "users": us.most_common(15),
-                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed,
+                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "direct": direct,
                 "open": [{**o, **tag(o["ip"])} for o in (h.get("open") or {}).values()], "last": h.get("last") or 0, "channels": dict((h.get("chan") or Counter()).most_common(20)), "firewall": fw}
