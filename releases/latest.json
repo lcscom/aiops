@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.63.0",
- "created": "2026-12-27T22:53:17+0900",
- "sha256": "c56062e62d58b67951f97357a72130a9c26a20299c07815cc42a4be120b80893",
- "size": 66558090,
+ "version": "2.64.0",
+ "created": "2026-12-27T23:00:24+0900",
+ "sha256": "a6145ea600b512b91f9fa0684792c99e28ec1bfc86399035a41f20e6cd137168",
+ "size": 66562498,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.63.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.64.0.tgz.part00",
    "size": 26214400,
-   "sha256": "6eb99cb618b972d828842b4a11c1d6c8e80dea291102372d5f76c0e64f193a7c"
+   "sha256": "727aaa3ca977f4803d5952ea569bd240876cf1268c2e36bc5266b2819ba887d5"
   },
   {
-   "name": "vcf-aiops-patch-2.63.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.64.0.tgz.part01",
    "size": 26214400,
-   "sha256": "094ce89e7723e3f688f324c155c3cd4f6ad0b05cb2673753dcdb6a0e0dc895e0"
+   "sha256": "514059c01c89eb7e787b810b919cf0178e66a51211c9ca48aa9af110b4343cba"
   },
   {
-   "name": "vcf-aiops-patch-2.63.0.tgz.part02",
-   "size": 14129290,
-   "sha256": "fe184853ea6effde55933dfd1fb646593b2398b36e5cf97ada12d217087acb63"
+   "name": "vcf-aiops-patch-2.64.0.tgz.part02",
+   "size": 14133698,
+   "sha256": "cc55a2b4ee164b3a0f6c0b8901f371edf830ff87c1fec7fd37be8b0e18e757e6"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.64.0",
+   "title": "지도에서 나라를 누르면 내용 표시"
+  },
   {
    "version": "2.63.0",
    "title": "NSX 값이 오래됐을 때 지금 속도는 vCenter 로"
@@ -99,10 +103,6 @@
   {
    "version": "2.47.0",
    "title": "What-If 시나리오 라이브러리(8개 파트 × 20개 이상, 총 173개) · 영향받는 Pod 하나하나"
-  },
-  {
-   "version": "2.46.0",
-   "title": "What-If: Supervisor · VKS(컨트롤 플레인·워커 노드) · vSphere Pod · Avi 추가"
   }
  ]
 }

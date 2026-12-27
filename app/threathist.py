@@ -333,6 +333,37 @@ class ThreatHistory:
                                 "FROM threat_cc WHERE hr>=? AND hr<? AND demo=?", (h0, h1, int(self.demo)))
         return dict(r or {})
 
+    async def country(self, cc: str, minutes: int) -> dict[str, Any]:
+        """2.64.0 지도에서 누른 나라 — 고른 기간의 출발지, 보관 기간(최대 7일)의 시간별 추이·표적·포트"""
+        await self.flush()
+        hub, now = self.hub, time.time()
+        if minutes > 1440:
+            ips = [{k: r[k] for k in ("ip", "block", "alert", "allow", "src", "sig", "last", "own")} for r in await self._cc_ips(cc, int(now // 3600) - minutes // 60)]
+        else:
+            ips = []
+            for ip, (b, a, p, srcs) in hub._window(minutes).items():
+                m = hub.meta.get(ip) or {}
+                if (m.get("cc") or hub.geo.country(ip) or "??") == cc:
+                    ips.append({"ip": ip, "block": b, "alert": a, "allow": p, "src": sorted(srcs), "sig": m.get("sig", "") or m.get("dev", ""), "last": m.get("last")})
+            ips.sort(key=lambda r: -(r["block"] + r["alert"] * 3 + r["allow"] * .01))
+        tot = {k: sum(r[k] for r in ips) for k in ("block", "alert", "allow")}
+        cnt = len(ips)
+        ips = ips[:30]
+        for r in ips:
+            r["own"] = r.get("own") or hub.owner.label(r["ip"])
+        hrs = min(168, hub.cfg["history_days"] * 24)
+        h0 = int(now // 3600) - hrs + 1
+        ser = await self.store.q("SELECT hr, SUM(block) block, SUM(alert) alert FROM threat_cc WHERE cc=? AND hr>=? AND demo=? GROUP BY hr ORDER BY hr", (cc, h0, int(self.demo)))
+        prs = await self.store.q("SELECT p.peer, p.dir, SUM(p.block) block, SUM(p.alert) alert, COUNT(DISTINCT p.ip) ips, GROUP_CONCAT(DISTINCT p.dport) ports FROM threat_pair p "
+                                 "JOIN threat_ip i ON i.ip=p.ip AND i.hr=p.hr WHERE i.cc=? AND p.hr>=? GROUP BY p.peer, p.dir ORDER BY SUM(p.alert)*5+SUM(p.block) DESC LIMIT 8", (cc, h0))
+        return {"cc": cc, "minutes": minutes, **tot, "count": cnt, "ips": ips, "hours": hrs, "from": h0 * 3600, "series": [[r["hr"] * 3600, r["block"], r["alert"]] for r in ser],
+                "targets": [{**self._peer(p["peer"]), "dir": p["dir"], "block": p["block"], "alert": p["alert"], "ips": p["ips"], "ports": [x for x in (p["ports"] or "").split(",") if x][:8]} for p in prs]}
+
+    async def _cc_ips(self, cc: str, h0: int) -> list[dict]:
+        rows = await self.store.q("SELECT ip, SUM(block) block, SUM(alert) alert, SUM(allow) allow, GROUP_CONCAT(DISTINCT src) src, MAX(sig) sig, MAX(hr) last FROM threat_ip "
+                                  "WHERE cc=? AND hr>=? GROUP BY ip ORDER BY SUM(block)+SUM(alert)*3 DESC LIMIT 1000", ("" if cc == "??" else cc, h0))
+        return [{**r, "own": "", "last": min(time.time(), r["last"] * 3600 + 3599), "src": sorted({s for s in (r["src"] or "").split(",") if s})} for r in rows]
+
     async def targets(self, h0: int, limit: int = 30) -> list[dict]:
         rows = await self.store.q("SELECT peer, dir, SUM(block) block, SUM(alert) alert, COUNT(DISTINCT ip) ips, GROUP_CONCAT(DISTINCT dport) ports FROM threat_pair "
                                   "WHERE hr>=? GROUP BY peer, dir ORDER BY SUM(alert)*5+SUM(block) DESC LIMIT ?", (h0, limit))

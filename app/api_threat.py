@@ -98,6 +98,14 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
     async def history(days: int = 7):
         return await HUB.hist.history(days)
 
+    @r.get("/api/security/threats/country")
+    async def country_detail(cc: str, minutes: int = 60):
+        """2.64.0 지도에서 누른 나라의 출발지·추이·표적"""
+        cc = cc.strip().upper()
+        if not re.fullmatch(r"[A-Z]{2}|\?\?", cc):
+            raise HTTPException(400, "나라 코드가 아닙니다")
+        return await HUB.hist.country(cc, max(1, min(HUB.cfg["history_days"] * 1440, minutes)))
+
     @r.get("/api/security/threats/ip")
     async def ip_detail(ip: str, hours: int = 168):
         ip = ip.strip()[:64]

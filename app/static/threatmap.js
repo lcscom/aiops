@@ -18,7 +18,7 @@
 
   function loadWorld() {
     if (W()) return Promise.resolve();
-    return new Promise(res => { const s = document.createElement("script"); s.src = "/static/worldmap.js"; s.onload = res; s.onerror = res; document.head.appendChild(s); });
+    return new Promise(res => { const s = document.createElement("script"); s.src = ($("#wm-src") && $("#wm-src").content.querySelector("script").getAttribute("src")) || "/static/worldmap.js"; s.onload = res; s.onerror = res; document.head.appendChild(s); });
   }
 
   async function load() {
@@ -235,34 +235,62 @@
     if (!w) return `<div class="tm-empty tall">지도 데이터를 불러오지 못했습니다</div>`;
     const P = (lon, lat) => [(lon + 180) / 360 * w.w, (w.lat_top - lat) / (w.lat_top - w.lat_bot) * w.h];
     const [hx, hy] = P(m.home.lon, m.home.lat);
-    const land = Object.values(w.paths).map(p => `<path d="${p}"/>`).join("");
+    const land = Object.entries(w.paths).map(([cc, p]) => `<path d="${p}" data-cc="${cc}" class="${st.cc === cc ? "sel" : ""}"/>`).join("");
     const mn = st.d.config.map_min;
     const rows = m.countries.filter(c => c.cc !== "??" && w.c[c.cc]);
     const mx = Math.max(1, ...rows.map(c => c.block + c.alert + c.allow));
-    let arcs = "", dots = "";
+    let arcs = "", dots = "", near = null; st.tips = {};
     rows.forEach((c, i) => {
       const [x, y] = w.c[c.cc], tot = c.block + c.alert + c.allow;
       const kind = c.alert > c.block ? "alert" : c.block ? "block" : "allow";
       const sw = (0.6 + Math.log10(1 + tot) / Math.log10(1 + mx) * 2.8).toFixed(2);
       const dist = Math.hypot(hx - x, hy - y), mxp = (x + hx) / 2, myp = (y + hy) / 2 - Math.min(160, dist * 0.32);
       const tip = `${cname(c.cc)} — 차단 ${n(c.block)} · 탐지 ${n(c.alert)} · 허용 ${n(c.allow)} · 출발지 ${c.ips}곳 (${c.src.map(s => ({suricata: "Suricata", filterlog: "pf", fortigate: "FortiGate", nsx: "NSX", portal: "포털", windows: "Windows"})[s] || s).join(", ")})`;
-      if (c.drawn && c.cc !== "LAN" && dist > 2) arcs += `<path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-arc ${kind}" stroke-width="${sw}" style="animation-delay:-${(i % 7) * 0.4}s"><title>${esc(tip)}</title></path>`;
+      st.tips[c.cc] = tip + (c.drawn ? "" : ` · 선 표시 임계(${mn}) 미만`);
+      if (dist < 12 && (!near || dist < near[0])) near = [dist, c.cc];
+      if (c.drawn && c.cc !== "LAN" && dist > 2) arcs += `<path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-arc ${kind}" stroke-width="${sw}" style="animation-delay:-${(i % 7) * 0.4}s"/><path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-hit" data-cc="${c.cc}"/>`;
       const r = (2.2 + Math.log10(1 + c.ips) * 2.2).toFixed(1);
-      dots += `<g class="tm-dot ${kind}${c.drawn ? "" : " faint"}" data-cc="${c.cc}"><circle cx="${x}" cy="${y}" r="${(+r + 2.6).toFixed(1)}" class="ring"/><circle cx="${x}" cy="${y}" r="${r}"/><title>${esc(tip)}${c.drawn ? "" : ` · 임계(${mn}) 미만`}</title></g>`;
+      dots += `<g class="tm-dot ${kind}${c.drawn ? "" : " faint"}${st.cc === c.cc ? " sel" : ""}" data-cc="${c.cc}" tabindex="0" role="button" aria-label="${esc(tip)}"><circle cx="${x}" cy="${y}" r="${(+r + 2.6).toFixed(1)}" class="ring"/><circle cx="${x}" cy="${y}" r="${r}"/></g>`;
     });
     const vb = st.vb || [0, 0, w.w, w.h];
     return `<svg viewBox="${vb.join(" ")}" class="tm-map" id="tm-map" xmlns="http://www.w3.org/2000/svg"><rect x="-500" y="-500" width="${w.w + 1000}" height="${w.h + 1000}" class="tm-sea"/>
       <g class="tm-land">${land}</g><g>${arcs}</g><g>${dots}</g>
-      <g class="tm-home"><circle cx="${hx}" cy="${hy}" r="7" class="pulse"/><circle cx="${hx}" cy="${hy}" r="4.5"/><path d="M${hx - 3},${hy + 1.4}L${hx},${hy - 2.2}L${hx + 3},${hy + 1.4}V${hy + 3}H${hx - 3}Z" class="house"/><title>${esc(m.home.label)}</title></g></svg>`;
+      <g class="tm-home" ${near ? `data-cc="${near[1]}"` : ""} data-home><circle cx="${hx}" cy="${hy}" r="7" class="pulse"/><circle cx="${hx}" cy="${hy}" r="4.5"/><path d="M${hx - 3},${hy + 1.4}L${hx},${hy - 2.2}L${hx + 3},${hy + 1.4}V${hy + 3}H${hx - 3}Z" class="house"/></g></svg>`;
+  }
+
+  // 2.64.0 지도에서 누른 나라 — 다시 그려도(15초) 유지
+  function ccPanel() {
+    if (!st.cc) return "";
+    const r = st.ccd && st.ccd.cc === st.cc ? st.ccd : null, w = W(), left = w && w.c[st.cc] && w.c[st.cc][0] > w.w * .5;
+    const per = st.min < 60 ? `${st.min}분` : st.min > 1440 ? `${st.min / 1440}일` : `${st.min / 60}시간`;
+    const head = `<div class="tm-cch"><b>${esc(cname(st.cc))}</b><small>최근 ${per}</small><button class="tm-ic" data-act="cc-close" aria-label="닫기">✕</button></div>`;
+    let b;
+    if (st.ccerr) b = `<p class="bad">${esc(st.ccerr)}</p>`;
+    else if (!r) b = `<p class="muted">불러오는 중</p>`;
+    else b = `<div class="tm-ccn"><span>차단<b>${n(r.block)}</b></span><span>통과한 탐지<b class="${r.alert ? "bad" : ""}">${n(r.alert)}</b></span><span>허용<b>${n(r.allow)}</b></span><span>출발지<b>${n(r.count)}</b></span></div>
+      ${r.ips.length ? `<h5>출발지 IP${r.count > r.ips.length ? ` <small class="muted">상위 ${r.ips.length}개</small>` : ""}</h5><table class="tm-t"><thead><tr><th>IP</th><th>차단</th><th>탐지</th><th>허용</th><th>마지막</th></tr></thead><tbody>${r.ips.map(x => `<tr><td>${ipBtn(x.ip)}<small class="tm-pt">${esc([x.own, x.sig].filter(Boolean).join(" · "))}</small></td><td>${n(x.block)}</td><td class="${x.alert ? "bad" : ""}">${n(x.alert)}</td><td>${n(x.allow)}</td><td class="small">${x.last ? ago(x.last) : "-"}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">최근 ${per} 동안 이 나라의 기록이 없습니다.</p>`}
+      ${r.targets.length ? `<h5>노린 대상 <small class="muted">최근 ${Math.round(r.hours / 24)}일</small></h5><table class="tm-t"><tbody>${r.targets.map(t => `<tr><td>${peerName(t)}<small class="tm-pt">${esc(t.peer)}</small></td><td>${dirTag(t)}</td><td>차단 ${n(t.block)}${t.alert ? ` · <b class="bad">탐지 ${n(t.alert)}</b>` : ""}</td><td class="small">${esc(t.ports.join(", "))}</td></tr>`).join("")}</tbody></table>` : ""}
+      ${r.series.length ? `<h5>시간별 추이 <small class="muted">최근 ${Math.round(r.hours / 24)}일</small></h5>${bars(r.series, r.from, r.hours, 90)}` : ""}`;
+    return `<div class="tm-ccp ${left ? "l" : ""}" role="region" aria-label="${esc(cname(st.cc))}">${head}<div class="tm-scroll">${b}</div></div>`;
+  }
+  async function pickCc(cc) {
+    st.cc = cc; st.ccerr = "";
+    const show = () => { const p = $("#tm-cc"); if (p) p.innerHTML = ccPanel(); };
+    $$("#tm-map .sel").forEach(x => x.classList.remove("sel"));
+    if (!cc) return show();
+    $$(`#tm-map .tm-land [data-cc="${cc}"], #tm-map .tm-dot[data-cc="${cc}"]`).forEach(x => x.classList.add("sel"));
+    show();
+    try { const r = await A.api("GET", `/api/security/threats/country?cc=${encodeURIComponent(cc)}&minutes=${st.min}`); if (st.cc !== cc) return; st.ccd = r; } catch (e) { if (st.cc !== cc) return; st.ccerr = e.message || String(e); }
+    const t = $("#tm-cc .tm-scroll"), y = t ? t.scrollTop : 0; show(); const t2 = $("#tm-cc .tm-scroll"); if (t2) t2.scrollTop = y;
   }
 
   function mapCard(d) {
     const m = d.map, t = m.totals, g = m.geoip;
     const tools = `<span class="tm-tools"><button class="tm-ic" data-act="map-reset" title="전체 보기">⌖</button><button class="tm-ic" data-act="map-png" title="PNG 저장">⎙</button></span>`;
-    const rank = st.rank ? `<div class="tm-rank"><table class="tm-t"><thead><tr><th>국가</th><th>차단</th><th>탐지</th><th>허용</th><th>출발지</th></tr></thead><tbody>${m.countries.slice(0, 15).map(c => `<tr><td>${esc(cname(c.cc))}</td><td>${n(c.block)}</td><td class="${c.alert ? "bad" : ""}">${n(c.alert)}</td><td>${n(c.allow)}</td><td>${c.ips}</td></tr>`).join("") || '<tr><td colspan="5">없음</td></tr>'}</tbody></table>
+    const rank = st.rank ? `<div class="tm-rank"><table class="tm-t"><thead><tr><th>국가</th><th>차단</th><th>탐지</th><th>허용</th><th>출발지</th></tr></thead><tbody>${m.countries.slice(0, 15).map(c => `<tr><td><button class="tm-ip" data-ccpick="${esc(c.cc)}">${esc(cname(c.cc))}</button></td><td>${n(c.block)}</td><td class="${c.alert ? "bad" : ""}">${n(c.alert)}</td><td>${n(c.allow)}</td><td>${c.ips}</td></tr>`).join("") || '<tr><td colspan="5">없음</td></tr>'}</tbody></table>
       <table class="tm-t"><thead><tr><th>출발지 IP</th><th>사업자</th><th>국가</th><th>차단</th><th>탐지</th><th>출처</th><th>최근 서명·장비</th><th>마지막</th></tr></thead><tbody>${m.ips.slice(0, 25).map(r => `<tr><td>${ipBtn(r.ip)}</td><td class="small">${esc(r.own || "-")}</td><td>${esc(r.cc ? cname(r.cc) : r.fg_country || "?")}</td><td>${n(r.block)}</td><td class="${r.alert ? "bad" : ""}">${n(r.alert)}</td><td class="small">${esc(r.src.join(", "))}</td><td class="small">${esc(r.sig || r.dev || "")}</td><td class="small">${ago(r.last)}</td></tr>`).join("") || '<tr><td colspan="7">없음</td></tr>'}</tbody></table></div>` : "";
     const geo = g.loaded ? "" : `<div class="tm-geo-warn">IP → 국가 DB 를 읽지 못해 FortiGate·Cloudflare 가 알려준 국가만 표시합니다 — 최신 버전을 다시 설치하면 내장 DB 가 복구됩니다${g.error ? ` (${esc(g.error)})` : ""}</div>`;
-    return card("Firewall Map", `${geo}<div class="tm-mapwrap">${mapSvg(m)}<div class="tm-legend"><i class="block"></i>차단 <i class="alert"></i>탐지(통과) <i class="allow"></i>허용</div></div>
+    return card("Firewall Map", `${geo}<div class="tm-mapwrap">${mapSvg(m)}<div class="tm-legend"><i class="block"></i>차단 <i class="alert"></i>탐지(통과) <i class="allow"></i>허용</div><div class="tm-tip" id="tm-tip" hidden></div><div id="tm-cc">${ccPanel()}</div></div>
       <div class="tm-foot">${n(t.flows)} 활성 출발지 · ${n(t.blocked_sources)} 차단 출발지 · ${n(t.below)} 임계 미만 · ${n(t.countries)}개국${t.unknown ? ` · 국가 미확인 ${n(t.unknown)}` : ""}${t.internal ? ` · 내부 ${n(t.internal)}` : ""} · <a href="#" data-act="rank">보안 순위 ${st.rank ? "▴" : "▾"}</a>${g.loaded ? ` <span class="tm-attr">${/dbip|db-ip/i.test(g.type + g.description) ? '<a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a>' : "IP 위치: " + esc(g.type)}</span>` : ""}</div>${rank}`, "tm-mapcard", tools);
   }
 
@@ -478,14 +506,33 @@
       st.vb = [px - (px - x) * nw / vw, py - (py - y) * nh / vh, nw, nh].map(v => +v.toFixed(1));
       svg.setAttribute("viewBox", st.vb.join(" "));
     }, {passive: false});
-    svg.addEventListener("pointerdown", e => { drag = {x: e.clientX, y: e.clientY, v: vb()}; svg.setPointerCapture(e.pointerId); });
+    svg.addEventListener("pointerdown", e => { drag = {x: e.clientX, y: e.clientY, v: vb(), moved: false}; svg.setPointerCapture(e.pointerId); });
+    const at = e => { const x = document.elementFromPoint(e.clientX, e.clientY); return x && svg.contains(x) ? x.closest("[data-cc],[data-home]") : null; };
+    const tip = $("#tm-tip"), hideTip = () => { tip.hidden = true; };
     svg.addEventListener("pointermove", e => {
-      if (!drag) return;
+      if (!drag) {
+        const t = e.pointerType === "mouse" ? at(e) : null; if (!t) return hideTip();
+        const cc = t.dataset.cc, home = "home" in t.dataset ? `${st.d.map.home.label}(우리 위치)` : "", q = svg.getBoundingClientRect();
+        tip.textContent = [home, cc && (st.tips[cc] || (home ? "" : `${cname(cc)} — 이 기간 기록 없음`))].filter(Boolean).join(" · ");
+        tip.hidden = false;
+        const x = e.clientX - q.left, y = e.clientY - q.top;
+        tip.style.left = `${Math.max(0, Math.min(x + 14, q.width - tip.offsetWidth - 4))}px`; tip.style.top = `${y + 18 + tip.offsetHeight > q.height ? y - tip.offsetHeight - 10 : y + 18}px`;
+        return;
+      }
+      if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+      drag.moved = true; hideTip();
       const r = svg.getBoundingClientRect(), [x, y, vw, vh] = drag.v;
       st.vb = [x - (e.clientX - drag.x) / r.width * vw, y - (e.clientY - drag.y) / r.height * vh, vw, vh].map(v => +v.toFixed(1));
       svg.setAttribute("viewBox", st.vb.join(" "));
     });
-    svg.addEventListener("pointerup", () => { drag = null; });
+    svg.addEventListener("pointerup", e => {
+      const click = drag && !drag.moved; drag = null; if (!click) return;
+      const t = at(e), cc = t && t.dataset.cc; hideTip();
+      pickCc(cc && cc !== st.cc ? cc : "");
+    });
+    svg.addEventListener("pointercancel", () => { drag = null; });
+    svg.addEventListener("pointerleave", hideTip);
+    svg.addEventListener("keydown", e => { const g = e.target.closest(".tm-dot"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pickCc(g.dataset.cc); } });
   }
 
   function png() {
@@ -503,7 +550,8 @@
   function wire() {
     const b = $("#sec-dash");
     b.addEventListener("click", async e => {
-      const m = e.target.closest("[data-min]"); if (m) { st.min = +m.dataset.min; load(); return; }
+      const m = e.target.closest("[data-min]"); if (m) { st.min = +m.dataset.min; load(); if (st.cc) pickCc(st.cc); return; }
+      const cp = e.target.closest("[data-ccpick]"); if (cp) { pickCc(cp.dataset.ccpick); $(".tm-mapcard").scrollIntoView({block: "nearest"}); return; }
       const ib = e.target.closest("[data-ip]"); if (ib) return ipDetail(ib.dataset.ip);
       const hb = e.target.closest("[data-host]"); if (hb) return hostDetail(hb.dataset.host);
       const cb = e.target.closest("[data-case]"); if (cb) return closeCase(cb.dataset.case);
@@ -518,6 +566,7 @@
       if (act === "reload") load();
       else if (act === "probe") probe(a);
       else if (act === "view") { st.view = st.view === "fg" ? "" : "fg"; render(); }
+      else if (act === "cc-close") pickCc("");
       else if (act === "rank") { st.rank = !st.rank; render(); }
       else if (act === "map-reset") { st.vb = null; render(); }
       else if (act === "map-png") png();

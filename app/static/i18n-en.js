@@ -5671,5 +5671,7 @@ window.AIOPS_I18N_EN = {
 "라이선스·시그니처": "Licenses and signatures",
 "NSX API 점검": "Check NSX APIs",
 "적중": "Hits",
-"응답": "Response"
+"응답": "Response",
+"노린 대상": "Targets",
+"시간별 추이": "Hourly trend"
 };
