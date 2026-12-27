@@ -79,7 +79,8 @@
 
   function ipsCard(d) {
     const e = d.engine || {}, w = d.watch || [], sigs = d.signatures || [];
-    const has = (e.sensors || []).length || sigs.length;
+    const has = (e.sensors || []).length || sigs.some(x => x.src !== "fortigate");
+    if (d.forti && (!has || st.view === "fg")) return fgCard(d, has);
     if (!has) return card("IPS 상태", `<div class="tm-empty tall">Suricata·NSX IDS/IPS 데이터가 아직 없습니다
       <small>pfSense: Services › Suricata › 인터페이스 › EVE Output → syslog, Stats 켜기 · OPNsense: Intrusion Detection 은 syslog 로 eve 전송 · NSX: 커넥터만 있으면 자동</small></div>`, "tm-ipscard");
     const eng = (e.engines || [])[0] || {};
@@ -91,7 +92,7 @@
     const sensors = (e.sensors || []).length > 1 ? `<select class="tm-sel" data-sensor>${e.sensors.map(s => `<option ${s.name === e.sensor ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : "";
     const kv = (k, v, cls = "") => `<tr><th>${k}</th><td class="${cls}">${v}</td></tr>`;
     const cap = e.capture || {}, kd = cap.kernel_drops || 0, kp = cap.kernel_packets || 0;
-    return card("", `<div class="tm-ips-head"><span class="tm-state ${state[0]}">${state[1]}</span><span>${e.sensor ? `${esc(e.sensor)} · ` : ""}${e.ips_mode ? "Suricata IPS(인라인)" : e.sensor ? "Suricata IDS" : "NSX IDS/IPS"} · 규칙·차단·재로딩 확인</span>${sensors}<button class="btn-sm" data-act="reload">새로 고침</button></div>
+    return card("", `<div class="tm-ips-head"><span class="tm-state ${state[0]}">${state[1]}</span><span>${e.sensor ? `${esc(e.sensor)} · ` : ""}${e.ips_mode ? "Suricata IPS(인라인)" : e.sensor ? "Suricata IDS" : "NSX IDS/IPS"} · 규칙·차단·재로딩 확인</span>${sensors}${d.forti ? '<button class="btn-sm" data-act="view">FortiGate 보기</button>' : ""}<button class="btn-sm" data-act="reload">새로 고침</button></div>
       <div class="tm-stats3">
         <div><small>감시 SID 정상</small><b class="${wbad ? "bad" : ""}">${w.length ? `${wok} / ${w.length}` : "-"}</b></div>
         <div><small>규칙 로드 실패</small><b class="${failed ? "bad" : ""}">${e.engines && e.engines.length ? n(failed) : "-"}</b></div>
@@ -109,10 +110,89 @@
       <div class="tm-foot">KST · 화면 ${hms(d.now)} · 10초마다 조회${d.nsx && Object.keys(d.nsx).length ? ` · NSX ${Object.entries(d.nsx).map(([k, v]) => `${esc(k)} ${v.error ? `<span class="bad">${esc(v.error)}</span>` : ago(v.ts)}`).join(", ")}` : ""}</div>`, "tm-ipscard");
   }
 
+  // ---------------------------------------------------------------- 2.59.0 FortiGate·NSX VM 트래픽
+  const fgDev = d => d.forti.devices.find(v => v.name === st.dev) || d.forti.devices[0] || null;
+  const bytes = v => v >= 1e12 ? `${(v / 1e12).toFixed(1)} TB` : v >= 1e9 ? `${(v / 1e9).toFixed(1)} GB` : v >= 1e6 ? `${(v / 1e6).toFixed(1)} MB` : `${Math.round((v || 0) / 1e3)} KB`;
+  const LIC = {licensed: "정상", no_license: "구독 없음", expired: "만료", no_support: "지원 없음", unknown: "확인 불가"};
+  function stack(series, h = 96) {
+    if (series.length < 2) return `<div class="tm-empty small">분당 통계 수집 중(1~2분)</div>`;
+    const w = 420, mx = Math.max(1, ...series.map(p => p[1] + p[2])), t0 = series[0][0], span = Math.max(60, series[series.length - 1][0] - t0 + 60), bw = Math.max(1.5, w / (span / 60) - 1);
+    return `<svg viewBox="0 0 ${w} ${h}" class="tm-areas" role="img" aria-label="분당 차단·IPS 탐지">${series.map(p => { const x = (p[0] - t0) / span * w, b = p[1] / mx * (h - 22), a = p[2] / mx * (h - 22);
+      return `<g><rect x="${x.toFixed(1)}" y="${(h - 14 - b).toFixed(1)}" width="${bw.toFixed(1)}" height="${b.toFixed(1)}" class="tm-bb"/><rect x="${x.toFixed(1)}" y="${(h - 14 - b - a).toFixed(1)}" width="${bw.toFixed(1)}" height="${a.toFixed(1)}" class="tm-ba"/><title>${hms(p[0]).slice(0, 5)} 차단 ${n(p[1])} · IPS ${n(p[2])} · 허용 ${n(p[3])}</title></g>`; }).join("")}
+      <text x="0" y="9" class="tm-ax">최대 ${n(mx)}/분</text><text x="0" y="${h - 2}" class="tm-ax">${hms(t0).slice(0, 5)}</text><text x="${w}" y="${h - 2}" class="tm-ax" text-anchor="end">${hms(series[series.length - 1][0]).slice(0, 5)}</text></svg>`;
+  }
+  function fgCard(d, both) {
+    const f = d.forti, x = fgDev(d), t = f.totals, kv = (k, v, cls = "") => `<tr><th>${k}</th><td class="${cls}">${v}</td></tr>`;
+    const L = (x && x.license) || {}, ips = L.ips || {}, adv = (x && x.advice) || [], bad = (x ? x.items : []).filter(i => !i.ok), sy = Object.values(f.syslog)[0] || {};
+    const sel = f.devices.length > 1 ? `<select class="tm-sel" data-dev>${f.devices.map(v => `<option ${v === x ? "selected" : ""}>${esc(v.name)}</option>`).join("")}</select>` : "";
+    const state = f.passed || (x && x.sensor_alarms.length) ? ["bad", "주의"] : adv.some(a => a.level === "warn") ? ["warn", "확인"] : ["ok", "정상"];
+    const lic = k => L[k] ? `${esc(LIC[L[k].status] || L[k].status || "-")}${L[k].version ? ` · ${esc(L[k].version)}` : ""}${L[k].updated > 1e9 ? ` · ${dayl(L[k].updated)} 갱신` : ""}${L[k].expires > 1e9 ? ` · ${new Date(L[k].expires * 1000).toLocaleDateString("ko-KR")} 만료` : ""}` : "-";
+    const sec = Date.now() / 1000, logs = sy.traffic && sec - sy.traffic < 900 ? "syslog 실시간" : (x && x.items.some(i => i.key.startsWith("log:") && i.ok)) ? `REST 조회${x.log_dev ? `(${x.log_dev === "disk" ? "디스크" : "메모리"} 로그)` : " · 기록 없음"}` : '<span class="bad">로그 없음</span>';
+    return card("", `<div class="tm-ips-head"><span class="tm-state ${state[0]}">${state[1]}</span><span>${x ? `${esc(x.name)} · FortiOS ${esc(x.version)}` : "FortiGate(syslog)"}</span>${sel}${both ? '<button class="btn-sm" data-act="view">Suricata·NSX 보기</button>' : ""}<button class="btn-sm" data-act="reload">새로 고침</button></div>
+      <div class="tm-stats3"><div><small>차단(최근 ${f.window}분)</small><b>${n(t.denied)}</b></div><div><small>IPS·바이러스·DoS 탐지</small><b class="${f.detected ? "warn" : ""}">${n(f.detected)}</b></div><div><small>막히지 않은 고·중위험</small><b class="${f.passed ? "bad" : ""}">${n(f.passed)}</b></div></div>
+      ${stack(f.series)}
+      ${adv.length ? `<div class="tm-adv">${adv.map((a, i) => `<div class="${a.level}"><span><b>${esc(a.title)}</b> ${esc(a.why)}</span>${a.cli ? `<button class="btn-sm" data-cli="${i}">명령 보기</button>` : ""}</div>`).join("")}</div>` : ""}
+      <table class="tm-kv"><tbody>
+        ${kv("IPS 시그니처", lic("ips"), ["expired", "no_license"].includes(ips.status) ? "bad" : "")}${kv("안티바이러스", lic("antivirus"))}
+        ${kv("세션", x ? `${n(x.sessions.total || x.session)}${x.setuprate != null ? ` · 초당 신규 ${n(x.setuprate)}` : ""}` : "-")}
+        ${kv("SSL-VPN / IPsec", x ? `${x.sslvpn != null ? `${n(x.sslvpn)}명` : "-"} / ${x.ipsec.length ? `${x.ipsec.filter(i => i.up).length}/${x.ipsec.length} 연결` : "-"}` : "-", x && x.ipsec.some(i => !i.up) ? "warn" : "")}
+        ${kv("격리된 IP", x ? n(x.banned.length) : "-")}${kv("로그 수신", logs)}
+        ${kv("로그인 실패", n(t.login_fail), t.login_fail ? "warn" : "")}
+      </tbody></table>
+      ${bad.length ? `<details class="tm-items"><summary>가져오지 못한 항목 ${bad.length}개 / ${x.items.length}</summary>${bad.map(i => `<div><b>${esc(i.label)}</b> ${esc(i.why)}</div>`).join("")}</details>` : x ? `<div class="tm-foot">수집 항목 ${x.items.length}개 모두 정상 · ${ago(x.ts)}</div>` : ""}`, "tm-ipscard");
+  }
+  function fgBlocks(d) {
+    const f = d.forti, x = fgDev(d), tabs = [["pol", "정책"], ["sess", "세션·앱"], ["sigs", "탐지 서명"], ["net", "인터페이스·VPN"], ["port", "차단 포트"]];
+    const tab = tabs.some(t => t[0] === st.ftab) ? st.ftab : "pol", none = (m, s = "") => `<div class="tm-empty tall">${m}${s ? `<small>${s}</small>` : ""}</div>`;
+    const why = k => { const i = x && x.items.find(v => v.key === k); return i && !i.ok ? esc(i.why) : ""; };
+    let body = "";
+    if (tab === "pol") {
+      const p = x ? x.policies : [];
+      body = p.length ? `<table class="tm-t"><thead><tr><th>정책</th><th>경로</th><th>동작</th><th>보안</th><th>세션</th><th>전송량</th><th>적중</th></tr></thead><tbody>${p.slice(0, 25).map(r => `<tr><td><code>${r.id}</code> ${esc(r.name || "")}</td><td class="small">${esc(r.src || "")}${r.dst ? " → " + esc(r.dst) : ""}</td>
+        <td class="${r.action === "deny" ? "warn" : ""}">${r.action === "deny" ? "차단" : r.action === "accept" ? "허용" : esc(r.action || "-")}${r.status === "disable" ? " (꺼짐)" : ""}</td><td class="small">${r.action === "accept" ? (r.ips || r.group ? `IPS${r.av ? "·AV" : ""}` : '<span class="bad">IPS 없음</span>') : "-"}${r.log === "disable" ? ' · <span class="warn">로그 꺼짐</span>' : ""}</td>
+        <td>${n(r.active)}</td><td>${bytes(r.bytes)}</td><td>${n(r.hits)}${r.delta ? ` <small>+${n(r.delta)}</small>` : ""}</td></tr>`).join("")}</tbody></table>` : none("정책 통계 없음", why("policy"));
+    } else if (tab === "sess") {
+      const s = x ? x.sessions : {}, two = (t, rows, fmt) => `<table class="tm-t"><thead><tr><th>${t}</th><th></th></tr></thead><tbody>${(rows || []).slice(0, 10).map(([k, v]) => `<tr><td>${/^[\d.:a-f]+$/i.test(k) && k.includes(".") ? `<code>${esc(k)}</code>` : esc(k)}</td><td>${fmt(v)}</td></tr>`).join("") || '<tr><td colspan="2">없음</td></tr>'}</tbody></table>`;
+      body = s.sampled ? `<div class="tm-since">현재 세션 ${n(s.total)}개 중 ${n(s.sampled)}개 표본</div><div class="tm-two">${two("앱·서비스(세션)", s.apps, n)}${two("많이 쓰는 내부·출발지", s.top_src, bytes)}${two("많이 가는 목적지", s.top_dst, bytes)}
+        <table class="tm-t"><thead><tr><th>외부 상대</th><th>국가</th><th>세션</th></tr></thead><tbody>${s.remotes.slice(0, 10).map(r => `<tr><td>${ipBtn(r[0])}</td><td class="small">${esc(r[1] || "?")}</td><td>${n(r[2])}</td></tr>`).join("")}</tbody></table></div>` : none("세션 정보 없음", why("session"));
+    } else if (tab === "sigs") {
+      const s = d.signatures.filter(r => r.src === "fortigate");
+      body = s.length ? `<table class="tm-t"><thead><tr><th>종류</th><th>서명</th><th>위험도</th><th>동작</th><th>건수</th><th>출발지</th><th>마지막</th></tr></thead><tbody>${s.slice(0, 40).map(r => `<tr><td class="small">${esc(r.cat)}</td><td>${esc(r.sig)}</td><td><span class="tm-sev s${r.sev}">${["", "높음", "중간", "낮음"][r.sev]}</span></td><td class="${r.last_action === "blocked" ? "" : "bad"}">${r.last_action === "blocked" ? "차단" : "통과"}</td><td>${n(r.count)}</td><td class="small">${r.ips.slice(0, 2).map(ipBtn).join(" ")}</td><td class="small">${ago(r.last)}</td></tr>`).join("")}</tbody></table>`
+        : none("이 기간 IPS·바이러스·DoS 탐지 없음", why("log:ips") || "허용 정책에 IPS 프로필이 걸려 있어야 탐지됩니다('정책' 탭 확인)");
+    } else if (tab === "net") {
+      const i = x ? x.ifaces.filter(v => v.link || v.ip) : [];
+      body = i.length ? `<table class="tm-t"><thead><tr><th>인터페이스</th><th>IP</th><th>상태</th><th>수신</th><th>송신</th><th>오류</th></tr></thead><tbody>${i.slice(0, 20).map(v => `<tr><td><b>${esc(v.name)}</b>${v.name === x.wan ? ' <span class="tm-src on">WAN</span>' : ""} <small class="muted">${esc(v.alias)}</small></td><td><code>${esc(v.ip)}</code></td><td class="${v.link ? "" : "bad"}">${v.link ? (v.speed ? `${v.speed >= 1000 ? v.speed / 1000 + "G" : v.speed + "M"}` : "연결") : "끊김"}</td><td>${v.in == null ? "-" : bps(v.in) + "ps"}</td><td>${v.out == null ? "-" : bps(v.out) + "ps"}</td><td class="${v.errors ? "warn" : ""}">${n(v.errors)}</td></tr>`).join("")}</tbody></table>
+        ${x.ipsec.length ? `<table class="tm-t"><thead><tr><th>IPsec 터널</th><th>상대</th><th>상태</th><th>수신</th><th>송신</th></tr></thead><tbody>${x.ipsec.map(v => `<tr><td>${esc(v.name)}</td><td><code>${esc(v.gw || "")}</code></td><td class="${v.up ? "" : "bad"}">${v.up}/${v.n}</td><td>${bytes(v.in)}</td><td>${bytes(v.out)}</td></tr>`).join("")}</tbody></table>` : ""}
+        ${x.sdwan.length ? `<table class="tm-t"><thead><tr><th>SD-WAN 점검</th><th>회선</th><th>상태</th><th>지연</th><th>손실</th></tr></thead><tbody>${x.sdwan.map(v => `<tr><td>${esc(v.check)}</td><td>${esc(v.iface)}</td><td class="${v.status === "up" ? "" : "bad"}">${esc(v.status || "-")}</td><td>${v.latency != null ? (+v.latency).toFixed(1) + "ms" : "-"}</td><td>${v.packet_loss != null ? v.packet_loss + "%" : "-"}</td></tr>`).join("")}</tbody></table>` : ""}` : none("인터페이스 정보 없음", why("iface"));
+    } else body = f.ports.length ? `<table class="tm-t"><thead><tr><th>차단된 목적지 포트</th><th>건수(최근 60분)</th></tr></thead><tbody>${f.ports.map(p => `<tr><td><code>${esc(p[0])}</code></td><td>${n(p[1])}</td></tr>`).join("")}</tbody></table>` : none("차단 로그가 아직 없습니다", why("log:traffic/forward") || "기본 차단 로그가 꺼져 있으면 기록되지 않습니다");
+    return card("FortiGate 정책·세션·차단", `<div class="tm-tabs">${tabs.map(([k, l]) => `<button data-ftab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="tm-scroll">${body}</div>`, "tm-blkcard");
+  }
+  const net24 = ip => ip.split(".").slice(0, 3).join(".") + ".0/24";
+  function nsxCard(d) {
+    const L = d.nsxnet || [];
+    if (!L.length) return "";
+    const nets = L.flatMap(x => x.nets.map(v => ({...v, c: x.connector}))), vms = L.flatMap(x => x.vms), subs = new Map();
+    vms.forEach(v => new Set(v.ips.map(net24)).forEach(s => { const y = subs.get(s) || [0, 0]; y[0]++; y[1] += (v.rx_bps || 0) + (v.tx_bps || 0); subs.set(s, y); }));
+    const q = (st.nq || "").trim().toLowerCase();
+    const F = vms.filter(v => (!st.nsub || v.ips.some(i => net24(i) === st.nsub)) && (!st.nnet || v.net_path === st.nnet) && (!q || `${v.vm} ${v.port} ${v.net} ${v.ips.join(" ")}`.toLowerCase().includes(q)));
+    const sum = k => F.reduce((a, v) => a + (v[k] || 0), 0), mx = Math.max(1, ...F.map(v => (v.rx_bps || 0) + (v.tx_bps || 0))), ready = L.some(x => x.ready);
+    const sp = a => { if (!a || a.length < 2) return ""; const m = Math.max(1, ...a); return `<svg viewBox="0 0 80 18" class="tm-mini" preserveAspectRatio="none"><polyline points="${a.map((v, i) => `${(i / (a.length - 1) * 80).toFixed(1)},${(17 - v / m * 15).toFixed(1)}`).join(" ")}"/></svg>`; };
+    return card("NSX VM 트래픽 <small>세그먼트·VPC 서브넷</small>", `<div class="tm-nhead"><select class="tm-sel" data-nsub aria-label="IP 대역"><option value="">모든 IP 대역</option>${[...subs].sort((a, b) => b[1][1] - a[1][1]).map(([s, y]) => `<option value="${s}" ${st.nsub === s ? "selected" : ""}>${s} (VM ${y[0]})</option>`).join("")}</select>
+        <input data-nq placeholder="VM·IP·세그먼트 검색" value="${esc(st.nq || "")}" aria-label="VM 검색"><span>VM 포트 <b>${n(F.length)}</b></span><span>수신 <b>${bps(sum("rx_bps"))}ps</b></span><span>송신 <b>${bps(sum("tx_bps"))}ps</b></span>${sum("dfw") ? `<span>DFW 차단 누적 <b>${n(sum("dfw"))}</b></span>` : ""}
+        <span class="small muted">${L.map(x => `${esc(x.connector)} ${x.ts ? ago(x.ts) : "수집 중"}${x.error ? ` · <span class="bad">${esc(x.error)}</span>` : ""}`).join(" / ")}</span></div>
+      <div class="tm-nsx"><div class="tm-nets">${nets.map(v => `<button data-nnet="${esc(v.path)}" class="${st.nnet === v.path ? "on" : ""}"><b>${esc(v.name)}</b><small>${esc([v.kind, v.vpc && `VPC ${v.vpc}`, v.cidr, v.vlan && `VLAN ${v.vlan}`].filter(Boolean).join(" · "))}</small><small>VM ${v.vms} · ↓${bps(v.rx_bps)}ps ↑${bps(v.tx_bps)}ps</small></button>`).join("")}</div>
+      <div class="tm-scroll"><table class="tm-t"><thead><tr><th>VM</th><th>IP</th><th>세그먼트</th><th>수신</th><th>송신</th><th></th><th>추이</th><th>패킷/초</th><th>누적</th><th>드롭 / DFW</th><th>외부 통신(FortiGate)</th></tr></thead><tbody>
+        ${F.slice(0, 200).map(v => `<tr><td><b>${esc(v.vm || v.port)}</b></td><td><code>${esc(v.ips.join(", ") || "-")}</code></td><td class="small">${esc(v.net)}</td>${v.ok === false ? '<td colspan="7" class="bad small">통계 조회 실패</td>' : `<td>${v.rx_bps == null ? "-" : bps(v.rx_bps) + "ps"}</td><td>${v.tx_bps == null ? "-" : bps(v.tx_bps) + "ps"}</td>
+          <td><div class="tm-pbar stream tm-nbar"><i style="width:${(((v.rx_bps || 0) + (v.tx_bps || 0)) / mx * 100).toFixed(1)}%"></i></div></td><td>${sp(v.spark)}</td><td class="small">${v.rx_pps == null ? "-" : `${n(v.rx_pps)} / ${n(v.tx_pps)}`}</td><td class="small">${bytes((v.rx_total || 0) + (v.tx_total || 0))}</td><td class="small ${v.drops || v.dfw ? "warn" : ""}">${n(v.drops)} / ${n(v.dfw)}</td>`}
+          <td class="small">${v.ext ? `세션 ${n(v.ext.n)} · ${esc(v.ext.cc.map(c => c[0]).filter(Boolean).slice(0, 2).join(", "))} · ${esc(v.ext.app.map(a => a[0]).slice(0, 2).join(", "))}` : ""}</td></tr>`).join("") || `<tr><td colspan="11">${vms.length ? "조건에 맞는 VM 이 없습니다" : "포트를 읽는 중"}</td></tr>`}</tbody></table></div></div>
+      <div class="tm-foot">${ready ? "" : "두 번째 조회부터 bps 표시 · "}NSX 포트 통계 1분 간격 · 수신/송신은 NSX 포트 카운터의 rx/tx 기준${F.length > 200 ? ` · 상위 200개만 표시(${n(F.length)}개)` : ""}</div>`, "tm-nsxcard");
+  }
+
   function trafficCard(d) {
     const opts = [];
     d.devices.forEach(v => Object.entries(v.traffic || {}).forEach(([i, s]) => { if (s.length) opts.push({k: `${v.hostname || v.connector}|${i}`, dev: v, i, s, sum: s.reduce((a, p) => a + p[1] + p[2], 0)}); }));
-    if (!opts.length) return card("Traffic Graph", `<div class="tm-empty tall">인터페이스 트래픽 출처 없음<small>OPNsense / pfSense REST 커넥터를 추가하면 WAN 수신·송신(bps)이 그려집니다</small></div>`, "tm-trafcard");
+    (d.nsxnet || []).forEach(x => x.nets.forEach(v => { if (v.series.length) opts.push({k: `NSX|${v.name}`, dev: {}, i: v.name, s: v.series, sum: 0}); }));
+    if (!opts.length) return card("Traffic Graph", `<div class="tm-empty tall">인터페이스 트래픽 출처 없음<small>FortiGate / OPNsense / pfSense REST 커넥터를 추가하면 WAN 수신·송신(bps)이 그려집니다</small></div>`, "tm-trafcard");
     let cur = opts.find(o => o.k === st.iface);
     if (!cur) cur = opts.find(o => o.dev.wan && o.i === o.dev.wan) || opts.find(o => /^wan$/i.test(o.i)) || opts.sort((a, b) => b.sum - a.sum)[0];
     const sel = `<select class="tm-sel" data-iface>${opts.map(o => `<option value="${esc(o.k)}" ${o === cur ? "selected" : ""}>${esc(o.k.replace("|", " · "))}</option>`).join("")}</select>`;
@@ -158,6 +238,7 @@
 
   function blocksCard(d) {
     const e = d.engine || {};
+    if (d.forti && (st.view === "fg" || !(e.sensors || []).length && !d.filterlog.length)) return fgBlocks(d);
     const tabs = [["engine", "엔진 통계"], ["tcp", "TCP 상세"], ["sigs", "서명 경보"], ["fw", "방화벽 상태"]];
     let body = "";
     if (st.tab === "engine") {
@@ -180,7 +261,7 @@
     } else if (st.tab === "sigs") {
       const s = d.signatures;
       body = s.length ? `<table class="tm-t"><thead><tr><th>출처</th><th>SID</th><th>서명</th><th>위험도</th><th>최근 동작</th><th>${st.min < 60 ? st.min + "분" : st.min > 1440 ? st.min / 1440 + "일" : st.min / 60 + "시간"}</th><th>누적</th><th>마지막</th></tr></thead><tbody>
-        ${s.slice(0, 60).map(r => `<tr><td class="small">${r.src === "nsx" ? "NSX" : "Suricata"}</td><td><code>${r.sid}</code></td><td title="${esc(r.cat)}${r.ips.length ? " · " + esc(r.ips.join(", ")) : ""}">${esc(r.sig)}${r.cve && r.cve.length ? ` <small class="muted">${esc(r.cve.join(", "))}</small>` : ""}</td>
+        ${s.slice(0, 60).map(r => `<tr><td class="small">${({nsx: "NSX", fortigate: "FortiGate"})[r.src] || "Suricata"}</td><td><code>${r.sid}</code></td><td title="${esc(r.cat)}${r.ips.length ? " · " + esc(r.ips.join(", ")) : ""}">${esc(r.sig)}${r.cve && r.cve.length ? ` <small class="muted">${esc(r.cve.join(", "))}</small>` : ""}</td>
           <td><span class="tm-sev s${r.sev}">${r.sev_text || ["", "높음", "중간", "낮음"][r.sev] || r.sev}</span></td><td class="${r.last_action === "blocked" ? "" : "bad"}">${r.last_action === "blocked" ? "차단" : "통과"}</td>
           <td>${n(r.window)}${r.window_blocked && r.window_blocked !== r.window ? ` <small>(차단 ${n(r.window_blocked)})</small>` : ""}</td><td>${n(r.count)}</td><td class="small">${ago(r.last)}</td></tr>`).join("")}</tbody></table>` : `<div class="tm-empty tall">이 기간 서명 경보 없음</div>`;
     } else {
@@ -342,13 +423,15 @@
   }
 
   function render() {
-    const d = st.d;
+    const d = st.d, act = document.activeElement, keep = act && act.matches && act.matches("[data-nq]") ? [act.selectionStart, act.selectionEnd] : null, tops = $$(".tm-scroll", $("#sec-dash")).map(x => x.scrollTop);
     const s = d.sources, on = Object.entries({suricata: "Suricata", filterlog: "pf filterlog", fortigate: "FortiGate", nsx: "NSX IDS/IPS", portal: "포털 외부 로그인", rest: "방화벽 REST"}).map(([k, l]) => `<span class="tm-src ${s[k] ? "on" : ""}">${l}</span>`).join("");
     $("#sec-dash").innerHTML = `<div class="tm-bar"><div class="inv-chips">${[15, 60, 360, 1440, d.config.history_days * 1440].filter((m, i, a) => a.indexOf(m) === i).map(m => `<button data-min="${m}" class="${st.min === m ? "on" : ""}">${m < 60 ? m + "분" : m > 1440 ? m / 1440 + "일" : m / 60 + "시간"}</button>`).join("")}</div><div class="tm-srcs">${on}</div></div>
       <div class="tm-grid">
-        <div class="tm-col1">${cpuCard(d)}${thermalCard(d)}</div>${ipsCard(d)}${trafficCard(d)}${mapCard(d)}${blocksCard(d)}${histCard()}
+        <div class="tm-col1">${cpuCard(d)}${thermalCard(d)}</div>${ipsCard(d)}${trafficCard(d)}${mapCard(d)}${blocksCard(d)}${nsxCard(d)}${histCard()}
       </div>${A.can("settings") ? cfgHtml(d) : ""}`;
     wireMap();
+    if (keep) { const i = $("[data-nq]"); if (i) { i.focus(); i.setSelectionRange(keep[0], keep[1]); } }
+    $$(".tm-scroll", $("#sec-dash")).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
   }
 
   function wireMap() {
@@ -393,11 +476,15 @@
       const ib = e.target.closest("[data-ip]"); if (ib) return ipDetail(ib.dataset.ip);
       const hb = e.target.closest("[data-host]"); if (hb) return hostDetail(hb.dataset.host);
       const cb = e.target.closest("[data-case]"); if (cb) return closeCase(cb.dataset.case);
+      const ft = e.target.closest("[data-ftab]"); if (ft) { st.ftab = ft.dataset.ftab; render(); return; }
+      const nn = e.target.closest("[data-nnet]"); if (nn) { st.nnet = st.nnet === nn.dataset.nnet ? "" : nn.dataset.nnet; render(); return; }
+      const cl = e.target.closest("[data-cli]"); if (cl) { const a = fgDev(st.d).advice[+cl.dataset.cli]; A.modal({title: a.title, ok: "", cancel: "닫기", html: `<p class="modal-text">${esc(a.why)}</p><p class="modal-text">FortiGate CLI 에서 직접 실행하세요. 포털은 장비 설정을 바꾸지 않습니다.</p><pre class="tm-cli">${esc(a.cli)}</pre>`}); return; }
       const t = e.target.closest("[data-tab]"); if (t) { st.tab = t.dataset.tab; render(); return; }
       const a = e.target.closest("[data-act]"); if (!a) return;
       e.preventDefault();
       const act = a.dataset.act;
       if (act === "reload") load();
+      else if (act === "view") { st.view = st.view === "fg" ? "" : "fg"; render(); }
       else if (act === "rank") { st.rank = !st.rank; render(); }
       else if (act === "map-reset") { st.vb = null; render(); }
       else if (act === "map-png") png();
@@ -413,7 +500,9 @@
           const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); A.ok("IP 위치 DB", `${j.geoip.type} 적용`); st.edit = false; load(); } catch (err) { A.fail("올리기 실패", err); }
       } else if (act === "geo-del") { try { await A.api("DELETE", "/api/security/geoip"); st.edit = false; load(); } catch (err) { A.fail("지우기 실패", err); } }
     });
+    b.addEventListener("input", e => { if (e.target.matches("[data-nq]")) { st.nq = e.target.value; render(); } });
     b.addEventListener("change", e => {
+      if (e.target.matches("[data-nsub]")) { st.nsub = e.target.value; render(); return; }
       if (e.target.matches("[data-sensor]")) { st.sensor = e.target.value; load(); }
       else if (e.target.matches("[data-dev]")) { st.dev = e.target.value; render(); }
       else if (e.target.matches("[data-iface]")) { st.iface = e.target.value; render(); }

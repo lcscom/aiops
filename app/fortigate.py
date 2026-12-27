@@ -26,6 +26,7 @@ from collections import Counter, OrderedDict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .geoip import internal
 from .models import LogEvent
 
 KV = re.compile(r'(\w[\w-]*)=("(?:[^"\\]|\\.)*"|[^\s"]*)')
@@ -90,8 +91,11 @@ def src_ip(a: dict) -> str:
 def parse_line(line: str, peer: str) -> LogEvent:
     line = line.rstrip("\r\n\x00")
     m = PRI.match(line)
-    pri = int(m.group(1)) if m else None
-    d = {k: _uq(v) for k, v in KV.findall(line)}
+    return from_fields({k: _uq(v) for k, v in KV.findall(line)}, peer, line, int(m.group(1)) if m else None)
+
+
+def from_fields(d: dict[str, str], peer: str, line: str, pri: int | None = None) -> LogEvent:
+    """필드 → 이벤트. syslog 한 줄과 REST 로그 API(2.59.0) 결과가 같은 길을 쓴다"""
     now = time.time()
     ts = _ts(d, now)
     attrs: dict[str, Any] = {"peer": peer, "app": "fortigate"}
@@ -123,7 +127,7 @@ def parse_line(line: str, peer: str) -> LogEvent:
         if d.get("msg") and d.get("msg") != sig:
             msg += f" — {d['msg']}"
     else:
-        msg = d.get("msg") or d.get("logdesc") or line[line.find("logid="):][:300]
+        msg = d.get("msg") or d.get("logdesc") or line[max(0, line.find("logid=")):][:300] or d.get("logid", "")
         if d.get("logdesc") and d.get("msg") and d["logdesc"] not in d["msg"]:
             msg = f"{d['logdesc']}: {d['msg']}"
     return LogEvent(source="fortigate", connector="syslog", message=msg.strip(), severity=sev, host=host,
@@ -147,6 +151,15 @@ class FortiProcessor:
         self.cur_src: Counter = Counter()
         self.cur_port: Counter = Counter()
         self.cur_scan: dict[str, set] = {}
+        # 2.59.0 관제 지도·이력: 허용된 외부 통신, 차단 표적, 1시간 단위 보관(7일)
+        self.cur_ok: Counter = Counter()
+        self.ok_src: deque = deque(maxlen=60)
+        self.cur_pair: Counter = Counter()            # (출발지, 목적지, 포트)
+        self.last_pair: Counter = Counter()
+        self.last_ok: Counter = Counter()
+        self.hours: deque = deque(maxlen=168)         # (시각, 차단 Counter, 허용 Counter)
+        self.hr = [int(time.time() // 3600), Counter(), Counter()]
+        self.sys_ts: dict[tuple, float] = {}          # (장비, 종류) → syslog 로 마지막 수신
         self.fails: dict[str, deque] = {}             # 출발지 → 실패 시각
         self.bf: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.ips: OrderedDict[tuple, dict[str, Any]] = OrderedDict()
@@ -179,6 +192,17 @@ class FortiProcessor:
         self.stats["received"] += 1
         t, st = a.get("fg_type", ""), a.get("fg_subtype", "")
         act = (a.get("fg_action") or "").lower()
+        fam = (dev, t, st if t == "event" else "")
+        if a.get("fg_rest"):                          # REST 로 가져온 로그 — 같은 종류가 syslog 로 오면 그쪽만 센다
+            if now - self.sys_ts.get(fam, 0) < 900:
+                c["total"] -= 1
+                self.stats["rest_dup"] += 1
+                return None
+            self.stats["rest"] += 1
+        else:
+            self.sys_ts[fam] = now
+        if a.get("fg_old"):
+            a["no_anomaly"] = 1
         if t == "traffic":
             return self._traffic(ev, c, act)
         if t == "utm":
@@ -187,6 +211,8 @@ class FortiProcessor:
         status = (a.get("fg_status") or "").lower()
         lid = a.get("fg_logid", "")
         fail = lid in FAIL_IDS or act == "ssl-login-fail" or (act in FAIL_ACTIONS and status in FAIL_STATUS)
+        if a.get("fg_old"):                           # 지난 로그인 실패를 '지금' 몰린 것으로 세지 않음
+            return None
         if fail:
             return self._fail(ev, c, dev, now)
         if (act in OK_ACTIONS and status == "success") or act == "tunnel-up":
@@ -213,13 +239,22 @@ class FortiProcessor:
                 s = self.cur_scan.get(ip)
                 if s is None and len(self.cur_scan) < 5000:
                     s = self.cur_scan[ip] = set()
-                if s is not None and len(s) <= self.cfg["scan_ports"]:
+                if s is not None and not a.get("fg_old") and len(s) <= self.cfg["scan_ports"]:
                     s.add(a.get("fg_dstport", ""))
             self.cur_port[port] += 1
+            dst = a.get("fg_dstip", "")
+            if ip and dst and (len(self.cur_pair) < 5000 or (ip, dst, a.get("fg_dstport", "")) in self.cur_pair):
+                self.cur_pair[(ip, dst, a.get("fg_dstport", ""))] += 1
             if a.get("fg_subtype") == "local":
                 c["local_denied"] += 1
+        elif a.get("fg_subtype") != "local":
+            for ip in (a.get("fg_srcip", ""), a.get("fg_dstip", "")):
+                if ip and not internal(ip):
+                    if len(self.cur_ok) < 5000 or ip in self.cur_ok:
+                        self.cur_ok[ip] += 1
+                    break
         mode = self.cfg["traffic_mode"]
-        if mode == "store":
+        if mode == "store" and not a.get("fg_rest"):
             a["no_anomaly"] = 1
             self.stats["stored"] += 1
             return ev
@@ -249,11 +284,15 @@ class FortiProcessor:
                 self.ips.popitem(last=False)
         self.ips.move_to_end(k)
         r["count"] += 1
+        r["old"] = bool(a.get("fg_old"))
         r["last"] = now
         r["action"] = act or r["action"]
         if len(r["dst"]) < 20:
             r["dst"].add(a.get("fg_dstip", ""))
         a["fp"] = f"fg-utm|{st}|{sig}|{ip}"
+        d = a.get("fg_dstip", "")
+        if d:
+            r["last_dst"], r["last_port"] = d, a.get("fg_dstport", "")
         if r["count"] == 1:
             self._recent(st, ev, ip)
             return ev                                     # 첫 건 → 정상 분석(이상징후)
@@ -357,6 +396,15 @@ class FortiProcessor:
         self.cur = {}
         self.deny_src.append(Counter(dict(self.cur_src.most_common(300))))
         self.deny_port.append(Counter(dict(self.cur_port.most_common(300))))
+        self.ok_src.append(Counter(dict(self.cur_ok.most_common(300))))
+        h = int(prev // 60)
+        if h != self.hr[0]:
+            self.hours.append((self.hr[0], Counter(dict(self.hr[1].most_common(1000))), Counter(dict(self.hr[2].most_common(1000)))))
+            self.hr = [h, Counter(), Counter()]
+        self.hr[1].update(self.cur_src)
+        self.hr[2].update(self.cur_ok)
+        self.last_pair, self.last_ok = self.cur_pair, self.cur_ok
+        self.cur_pair, self.cur_ok = Counter(), Counter()
         # 포트 스캔 / 차단 폭주
         for ip, ports in self.cur_scan.items():
             n = self.cur_src.get(ip, 0)

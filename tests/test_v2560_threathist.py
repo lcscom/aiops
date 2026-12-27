@@ -124,7 +124,7 @@ def test_fortigate_minute_not_double_counted(tmp_path):
     fg.minute += 1
     h.hist._fortigate()
     h.hist._fortigate()
-    fg.ips[("ips", "s", "77.1.1.1")] = {"srcip": "77.1.1.1", "count": 3, "action": "dropped", "country": "Russian Federation", "sig": "s", "dst": {"10.1.1.1"}}
+    fg.ips[("ips", "s", "77.1.1.1")] = {"srcip": "77.1.1.1", "subtype": "ips", "last_dst": "10.1.1.1", "count": 3, "action": "dropped", "country": "Russian Federation", "sig": "s", "dst": {"10.1.1.1"}}
     h.hist._fortigate()
     fg.ips[("ips", "s", "77.1.1.1")]["count"] = 5
     h.hist._fortigate()

@@ -254,6 +254,7 @@ _MASKS = [
     (re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"), "<UUID>"),
     (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"), "<IP>"),
     (re.compile(r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b"), "<MAC>"),
+    (re.compile(r"\b(op(?:eration)?ID|reqID|requestID|traceID|correlationID)=[^\s\],;]+", re.I), r"\1=<ID>"),      # 2.59.0 Vpxa·hostd 의 opID 는 호출마다 달라 같은 오류가 따로 뜨던 문제
     (re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"), "<TS>"),
     (re.compile(r"\b(naa|eui|t10|mpx)\.[\w.:-]+"), "<DEV>"),
     (re.compile(r"\b0x[0-9a-fA-F]+\b"), "<HEX>"),

@@ -65,6 +65,18 @@ REASONS = [("rules", "서명 직접 차단", ("rules", "threshold_detection_filt
            ("flow_drop", "차단 연결 후속", ("flow_drop",)),
            ("stream", "TCP 스트림 오류", ("stream_error", "stream_midstream", "stream_reassembly", "stream_memcap", "stream_urgent")),
            ("other", "기타 사유", None)]
+FG_THREAT = ("ips", "anomaly", "virus")
+
+
+def fg_blocked(r: dict) -> bool:
+    """FortiGate UTM 동작 → 차단 여부. detected·pass·monitored 등은 통과"""
+    return str(r.get("action", "")).lower() in ("dropped", "drop", "blocked", "block", "reset", "reset_client", "reset_server", "deny", "clear_session", "drop_session", "quarantine")
+
+
+def fg_sev(r: dict) -> int:
+    return {"critical": 1, "error": 1, "warning": 2}.get(r.get("severity", ""), 3)
+
+
 KIND_IDX = {"block": 0, "alert": 1, "allow": 2}
 SRC_LABEL = {"suricata": "Suricata", "filterlog": "pf 방화벽", "fortigate": "FortiGate", "nsx": "NSX IDS/IPS", "portal": "포털 로그인"}
 IP_CAP_MIN, IP_CAP_HOUR = 2000, 4000
@@ -269,6 +281,7 @@ class ThreatHub:
                 self._roll(now)
                 if any(getattr(c, "demo", False) for c in getattr(self.e, "connectors", [])):
                     self.demo_tick(now)
+                self._forti_flows(now)
                 await self.hist.tick(now)
                 if self.cfg["nsx_enabled"] and now - last_nsx >= self.cfg["nsx_interval"]:
                     last_nsx = now
@@ -584,17 +597,29 @@ class ThreatHub:
         if fg is not None:
             n = min(60, minutes)
             src = Counter()
-            for c in list(fg.deny_src)[-n:]:
-                src.update(c)
+            ok = Counter()
+            if minutes > 60:                                   # 2.59.0 60분이 넘는 기간은 시간 단위 보관분
+                for _, dn, al in [*list(fg.hours)[-(minutes // 60):], fg.hr]:
+                    src.update(dn)
+                    ok.update(al)
+            else:
+                for c in list(fg.deny_src)[-n:]:
+                    src.update(c)
+                for c in list(fg.ok_src)[-n:]:
+                    ok.update(c)
             src.update(fg.cur_src)
+            ok.update(fg.cur_ok)
             for ip, cnt in src.most_common(1000):
                 self._merge(agg, {ip: [cnt, 0, 0, {"fortigate"}]})
+            for ip, cnt in ok.most_common(1000):
+                self._merge(agg, {ip: [0, 0, cnt, {"fortigate"}]})
             for r in list(fg.ips.values()):
                 if r.get("last", 0) >= now - minutes * 60 and r.get("srcip"):
-                    blk = str(r.get("action", "")).lower() in ("dropped", "blocked", "block", "reset", "deny")
-                    self._merge(agg, {r["srcip"]: [r.get("count", 1) if blk else 0, 0 if blk else r.get("count", 1), 0, {"fortigate"}]})
-                    if r["srcip"] not in self.meta:
-                        self.meta[r["srcip"]] = {"cc": cc_of_name(r.get("country", "")), "fg_country": r.get("country", ""), "last": r["last"], "sig": r.get("sig", "")}
+                    blk = fg_blocked(r)
+                    rem = self._remote(r["srcip"], r.get("last_dst", ""))
+                    self._merge(agg, {rem: [r.get("count", 1) if blk else 0, 0 if blk else r.get("count", 1), 0, {"fortigate"}]})
+                    if rem not in self.meta:
+                        self.meta[rem] = {"cc": cc_of_name(r.get("country", "")) if rem == r["srcip"] else "", "fg_country": r.get("country", ""), "last": r["last"], "sig": r.get("sig", "")}
         return agg
 
     def map(self, minutes: int) -> dict[str, Any]:
@@ -688,8 +713,90 @@ class ThreatHub:
                         "count": r["count"], "blocked": r["blocked"], "window": win, "window_blocked": wb, "last": r.get("last"),
                         "last_action": r.get("last_action", ""), "ips": list(r["ips"])[-5:], "sensors": sorted(r["sensors"])[:5],
                         "vms": r.get("vms"), "cve": r.get("cve")})
+        fg: dict[tuple, dict] = {}                             # 2.59.0 FortiGate IPS·바이러스·DoS
+        for r in list(getattr(getattr(self.e, "fortigate", None), "ips", {}).values()):
+            if r.get("last", 0) < now - minutes * 60 or r.get("subtype") not in FG_THREAT:
+                continue
+            blk, cn = fg_blocked(r), int(r.get("count", 1))
+            x = fg.setdefault((r["subtype"], r["sig"]), {"src": "fortigate", "sid": r.get("attackid") or "-", "sig": r["sig"], "cat": {"ips": "IPS", "anomaly": "DoS", "virus": "바이러스"}[r["subtype"]],
+                                                         "sev": 3, "sev_text": "", "count": 0, "blocked": 0, "window": 0, "window_blocked": 0, "last": 0, "last_action": "", "ips": [], "sensors": [], "vms": None, "cve": None})
+            x["sev"] = min(x["sev"], fg_sev(r))
+            x["count"] += cn
+            x["window"] += cn
+            x["blocked"] += cn if blk else 0
+            x["window_blocked"] += cn if blk else 0
+            if r["last"] > x["last"]:
+                x["last"], x["last_action"] = r["last"], "blocked" if blk else "allowed"
+            if len(x["ips"]) < 5:
+                x["ips"].append(r["srcip"])
+            if r.get("dev") and r["dev"] not in x["sensors"]:
+                x["sensors"].append(r["dev"])
+        out += fg.values()
         out.sort(key=lambda r: (-r["window"], r["sev"], -(r["last"] or 0)))
         return out[:100]
+
+    def _forti_flows(self, now: float) -> None:
+        """REST 세션 표본의 새 외부 통신 → 지도(허용). 트래픽 로그가 syslog 로 오는 장비는 그쪽이 정확하므로 버린다"""
+        fg = getattr(self.e, "fortigate", None)
+        for c in getattr(self.e, "connectors", []):
+            q = getattr(c, "flows", None)
+            if getattr(c, "type", "") != "fortigate" or not q:
+                continue
+            nm = (getattr(c, "status", None) or {}).get("hostname") or c.name
+            use = not fg or now - fg.sys_ts.get((nm, "traffic", ""), 0) > 900
+            while q:
+                ip, country, _inb = q.popleft()
+                if use:
+                    self.record(ip, "allow", "fortigate", cc=cc_of_name(country), dev=nm)
+
+    def nsxnet(self) -> list[dict[str, Any]]:
+        """2.59.0 NSX 포트 통계(세그먼트·VPC 서브넷의 VM 별 트래픽) + 같은 IP 의 FortiGate 외부 통신"""
+        ps = [c for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "nsx" and getattr(c, "enabled", True) and getattr(c, "ports", None)]
+        if not ps:
+            return []
+        inv: dict[str, list[str]] = {}
+        for ip, v in self.hist.vm_index().items():
+            if ip.count(".") == 3:
+                inv.setdefault(v["vm"], []).append(ip)
+        ext: dict[str, dict] = {}
+        for c in getattr(self.e, "connectors", []):
+            if getattr(c, "type", "") == "fortigate":
+                ext.update(((getattr(c, "fw", None) or {}).get("sessions") or {}).get("by_src") or {})
+        out = []
+        for c in ps:
+            v = c.ports.view(inv)
+            for x in v["vms"]:
+                x["ext"] = next((ext[i] for i in x["ips"] if i in ext), None)
+            out.append(v)
+        return out
+
+    def forti(self, minutes: int) -> dict[str, Any] | None:
+        """2.59.0 FortiGate 카드 — syslog·REST 로그 집계 + 커넥터가 읽은 장비 상세"""
+        fg = getattr(self.e, "fortigate", None)
+        devs = [c.detail() for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "fortigate" and getattr(c, "enabled", True) and hasattr(c, "detail") and getattr(c, "status", None)]
+        if not devs and not (fg and fg.devices):
+            return None
+        now, tot, ser, ports = time.time(), Counter(), {}, Counter()
+        n = min(180, minutes)
+        for s in (fg.series.values() if fg else []):
+            for p in list(s)[-n:]:
+                if p["t"] >= now - n * 60 - 60:
+                    for k in ("traffic", "denied", "local_denied", "ips", "utm", "login_fail"):
+                        tot[k] += p.get(k, 0)
+                    q = ser.setdefault(p["t"], [0, 0, 0])
+                    q[0] += p.get("denied", 0)
+                    q[1] += p.get("ips", 0)
+                    q[2] += max(0, p.get("traffic", 0) - p.get("denied", 0))
+        if fg:
+            for c in fg.cur.values():
+                for k in ("traffic", "denied", "local_denied", "ips", "utm", "login_fail"):
+                    tot[k] += c.get(k, 0)
+            for c in [*list(fg.deny_port)[-min(60, minutes):], fg.cur_port]:
+                ports.update(c)
+        thr = [r for r in (fg.ips.values() if fg else []) if r.get("last", 0) >= now - minutes * 60 and r.get("subtype") in FG_THREAT]
+        return {"devices": devs, "window": n, "totals": dict(tot), "series": [[t, *v] for t, v in sorted(ser.items())], "ports": ports.most_common(10),
+                "detected": sum(r["count"] for r in thr), "passed": sum(r["count"] for r in thr if not fg_blocked(r) and fg_sev(r) <= 2),
+                "syslog": {k: {"traffic": fg.sys_ts.get((k, "traffic", "")), "last": max((t for (d, *_), t in fg.sys_ts.items() if d == k), default=0)} for k in fg.devices} if fg else {}}
 
     def watch(self, minutes: int, devices: list[dict]) -> list[dict[str, Any]]:
         now = time.time()
@@ -730,6 +837,8 @@ class ThreatHub:
                 d = c.public()
                 d["online"] = bool(d.get("ts")) and time.time() - d["ts"] < max(180, 4 * c.interval)
                 out.append(d)
+            elif t == "fortigate" and getattr(c, "status", None) and hasattr(c, "public"):
+                out.append(c.public())
             elif t == "fortigate" and getattr(c, "status", None):
                 s = c.status
                 out.append({"kind": "FortiGate", "connector": c.name, "hostname": s.get("hostname") or c.name, "cpu_model": s.get("model", ""),
@@ -768,9 +877,9 @@ class ThreatHub:
         devs = self.devices()
         fg = getattr(self.e, "fortigate", None)
         srcs = {"suricata": bool(self.suri) or any(k[0] == "suricata" for k in self.sigs), "filterlog": bool(self.flog),
-                "fortigate": bool(fg and fg.devices), "nsx": any(v.get("ts") for v in self.nsx.values()), "portal": bool(self.stats.get("portal")), "rest": bool(devs)}
+                "fortigate": bool(fg and fg.devices) or any(d.get("kind") == "FortiGate" and d.get("online") for d in devs), "nsx": any(v.get("ts") for v in self.nsx.values()), "portal": bool(self.stats.get("portal")), "rest": bool(devs)}
         return {"now": time.time(), "minutes": minutes, "config": self.cfg, "sources": srcs,
                 "devices": devs, "hardware": self.hardware(), "engine": self.engine(sensor), "signatures": self.signatures(minutes),
-                "watch": self.watch(minutes, devs), "map": self.map(minutes), "filterlog": self.filterlog(),
+                "watch": self.watch(minutes, devs), "map": self.map(minutes), "forti": self.forti(minutes), "nsxnet": self.nsxnet(), "filterlog": self.filterlog(),
                 "nsx": {k: {kk: vv for kk, vv in v.items() if kk != "prev"} for k, v in self.nsx.items()},
                 "stats": dict(self.stats)}

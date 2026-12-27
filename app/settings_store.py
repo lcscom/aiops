@@ -38,7 +38,8 @@ CONNECTOR_SCHEMA: dict[str, dict] = {
         {"f": "vks_log_namespaces", "t": "list", "label": "VKS 파드 로그 실시간 수집 네임스페이스", "hint": "줄마다 하나 · * = 전체(로그량 주의) · 비우면 문제 파드의 마지막 로그만 자동 첨부"},
         {"f": "environment", "t": "select", "label": "환경", "options": ["prod", "dr", "dev", "test"]}]},
     "sddc": {"label": "SDDC Manager", "fields": _COMMON},
-    "nsx": {"label": "NSX Manager", "fields": _COMMON + [{"f": "environment", "t": "select", "label": "환경", "options": ["prod", "dr", "dev", "test"]}]},
+    "nsx": {"label": "NSX Manager", "fields": _COMMON + [{"f": "environment", "t": "select", "label": "환경", "options": ["prod", "dr", "dev", "test"]},
+        {"f": "port_stats", "t": "bool", "label": "모든 세그먼트·VPC 의 VM 트래픽 수집(포트 통계)", "default": True}]},
     "vcfops": {"label": "VCF Operations", "fields": _COMMON + [
         {"f": "auth_source", "t": "text", "label": "인증 소스(선택)"},
         {"f": "token_scheme", "t": "select", "label": "토큰 헤더", "options": ["OpsToken", "vRealizeOpsToken"]},
@@ -114,7 +115,7 @@ CONNECTOR_SCHEMA: dict[str, dict] = {
         {"f": "role", "t": "select", "label": "구성도 계층", "options": ["", "spine", "leaf", "core", "border", "access"]},
         {"f": "interval", "t": "number", "label": "폴링 주기(초)", "default": 120},
         {"f": "enabled", "t": "bool", "label": "사용", "default": True}]},
-    "fortigate": {"label": "FortiGate (FortiOS REST — 상태·자원, 로그는 syslog)", "fields": [
+    "fortigate": {"label": "FortiGate (FortiOS REST — 상태·트래픽·세션·정책·IPS·VPN·로그)", "fields": [
         {"f": "name", "t": "text", "label": "이름", "req": True},
         {"f": "host", "t": "text", "label": "관리 주소(FQDN/IP[:포트])", "req": True},
         {"f": "api_token", "t": "password", "label": "REST API 토큰(읽기 전용 프로필)", "req": True,
@@ -122,7 +123,8 @@ CONNECTOR_SCHEMA: dict[str, dict] = {
         {"f": "vdom", "t": "text", "label": "VDOM(비우면 기본)"},
         {"f": "cpu_warn", "t": "number", "label": "CPU 경고 임계(%)", "default": 90},
         {"f": "mem_warn", "t": "number", "label": "메모리 경고 임계(%)", "default": 90},
-        {"f": "interval", "t": "number", "label": "폴링 주기(초)", "default": 60},
+        {"f": "interval", "t": "number", "label": "폴링 주기(초)", "default": 30},
+        {"f": "rest_logs", "t": "bool", "label": "로그도 REST 로 조회(syslog 로 오지 않는 종류만 사용)", "default": True},
         {"f": "verify_tls", "t": "bool", "label": "TLS 인증서 검증"},
         {"f": "enabled", "t": "bool", "label": "사용", "default": True}]},
     "opnsense": {"label": "OPNsense (REST — CPU·온도·상태 테이블·트래픽·IPS 규칙, 로그는 syslog)", "fields": [

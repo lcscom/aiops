@@ -165,6 +165,8 @@ class NsxConnector(Connector):
         self.protection: dict[str, Any] | None = None   # 2.29.0 NSX Manager 파일 기반 백업
         self._bkp_at = 0.0
         self.cluster_state: dict[str, str] = {}
+        self.ports = None                          # 2.59.0 NsxPorts(첫 폴링에서 생성)
+        self._ports_at = 0.0
         self.routing: dict[str, Any] = {}          # 2.3 T0 BGP(세션·업링크) — 네트워크 구성도
         self._bgp_state: dict[str, str] = {}
         self._bgp_at = 0.0
@@ -383,6 +385,14 @@ class NsxConnector(Connector):
         if now - self._bkp_at > float(self.cfg.get("backup_interval", 3600)):
             self._bkp_at = now
             out += await self._backup()
+        if self.cfg.get("port_stats", True) is not False:       # 2.59.0 모든 세그먼트·VPC 서브넷 포트의 VM 트래픽
+            if self.ports is None:
+                from .nsxports import NsxPorts
+                self.ports = NsxPorts(self)
+            if now - self._ports_at >= (12 if self.ports.rows and not self.ports.vm_series else float(self.cfg.get("port_stats_interval", 60))) and self._bg_start("ports", self.ports.collect, 300):
+                self._ports_at = now
+            if self.ports.ts or self.ports.error:
+                self._state["checks"]["VM 트래픽(포트 통계)"] = f"warn: {self.ports.error}" if self.ports.error else f"ok 포트 {len(self.ports.rows)}개 · {self.ports.mode}"
         r = await self.http.get("/api/v1/alarms", params={"status": "OPEN", "page_size": 1000})
         r.raise_for_status()
         for a in _items(r.json(), "results"):

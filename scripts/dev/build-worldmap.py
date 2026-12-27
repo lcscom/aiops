@@ -68,6 +68,19 @@ def area_centroid(r: list[tuple[float, float]]) -> tuple[float, float, float]:
     return abs(a / 2), cx / (3 * a), cy / (3 * a)
 
 
+def clip(r: list[tuple[float, float]], lim: float, left: bool) -> list[tuple[float, float]]:
+    """세로선 lon=lim 의 한쪽만 남김(Sutherland–Hodgman)"""
+    out: list[tuple[float, float]] = []
+    ok = lambda p: p[0] <= lim if left else p[0] >= lim   # noqa: E731
+    for a, b in zip(r, r[1:] + r[:1]):
+        if ok(a):
+            out.append(a)
+        if ok(a) != ok(b):
+            t = (lim - a[0]) / (b[0] - a[0])
+            out.append((lim, a[1] + t * (b[1] - a[1])))
+    return out
+
+
 def main() -> None:
     wa, iso = Path(sys.argv[1]), Path(sys.argv[2])
     num2a2 = {c[2]: c[0] for c in json.loads((iso / "codes.json").read_text())}
@@ -84,17 +97,24 @@ def main() -> None:
         d = []
         for p in polys:
             for r in p:
-                pts, last = [], None
-                for lon, lat in r:
-                    if lat < LAT_BOT - 1:
-                        continue
-                    x, y = proj(lon, lat)
-                    q = (round(x, 1), round(y, 1))
-                    if q != last:
-                        pts.append(q)
-                        last = q
-                if len(pts) >= 3:
-                    d.append("M" + "L".join(f"{x:g},{y:g}" for x, y in pts) + "Z")
+                # 2.59.0 날짜변경선(±180)을 넘는 고리(러시아·피지)는 양쪽 조각으로 — 지도를 가로지르는 선 방지
+                if max(x for x, _ in r) - min(x for x, _ in r) > 180:
+                    un = [(x + 360 if x < 0 else x, y) for x, y in r]
+                    halves = [clip(un, 180, True), [(x - 360, y) for x, y in clip(un, 180, False)]]
+                else:
+                    halves = [r]
+                for h in halves:
+                    pts, last = [], None
+                    for lon, lat in h:
+                        if lat < LAT_BOT - 1:
+                            continue
+                        x, y = proj(lon, lat)
+                        q = (round(x, 1), round(y, 1))
+                        if q != last:
+                            pts.append(q)
+                            last = q
+                    if len(pts) >= 3:
+                        d.append("M" + "L".join(f"{x:g},{y:g}" for x, y in pts) + "Z")
         if d:
             paths[a2] = "".join(d)
     for fid, polys in big.items():

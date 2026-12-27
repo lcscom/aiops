@@ -1925,10 +1925,10 @@ input.cc-dirty,select.cc-dirty{outline:2px solid #d9a400;outline-offset:1px}
 .tm-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .tm-srcs{display:flex;gap:4px;flex-wrap:wrap}.tm-src{font-size:11.5px;padding:1px 8px;border-radius:10px;border:1px solid var(--line);color:var(--muted);background:#fff}
 .tm-src.on{border-color:#7fae6b;color:#2f6a1d;background:#f1f8ec}.tm-src.on::before{content:"● ";color:#5fa640}
-.tm-grid{display:grid;grid-template-columns:minmax(220px,.72fr) minmax(300px,1.05fr) minmax(320px,1fr);grid-template-areas:"c1 ips traf" "map map blk" "hist hist hist";gap:10px;align-items:stretch}
+.tm-grid{display:grid;grid-template-columns:minmax(220px,.72fr) minmax(300px,1.05fr) minmax(320px,1fr);grid-template-areas:"c1 ips traf" "map map blk" "nsx nsx nsx" "hist hist hist";gap:10px;align-items:stretch}
 .tm-col1{grid-area:c1;display:flex;flex-direction:column;gap:10px}.tm-ipscard{grid-area:ips}.tm-trafcard{grid-area:traf}.tm-mapcard{grid-area:map}.tm-blkcard{grid-area:blk}
-@media (max-width:1200px){.tm-grid{grid-template-columns:1fr 1fr;grid-template-areas:"c1 ips" "traf traf" "map map" "blk blk" "hist hist"}}
-@media (max-width:760px){.tm-grid{grid-template-columns:1fr;grid-template-areas:"c1" "ips" "traf" "map" "blk" "hist"}}
+@media (max-width:1200px){.tm-grid{grid-template-columns:1fr 1fr;grid-template-areas:"c1 ips" "traf traf" "map map" "blk blk" "nsx nsx" "hist hist"}}
+@media (max-width:760px){.tm-grid{grid-template-columns:1fr;grid-template-areas:"c1" "ips" "traf" "map" "blk" "nsx" "hist"}}
 .tm-card{background:#fff;border:1px solid #ead8cf;border-radius:3px;padding:8px 12px 10px;display:flex;flex-direction:column;min-width:0;box-shadow:0 1px 0 #efe3dc}
 .tm-card>h4{margin:0 0 8px;font-size:14px;font-weight:600;color:#3a2a22;text-align:center;position:relative;padding-bottom:6px}
 .tm-card>h4::after{content:"";position:absolute;left:12%;right:12%;bottom:0;height:1px;background:#b8603a}
@@ -2019,3 +2019,15 @@ i.sw.rules,.tm-pbar.rules i{background:#c0472a}i.sw.flow_drop,.tm-pbar.flow_drop
 .cn-cert th{text-align:left;white-space:nowrap;padding-right:12px;vertical-align:top}
 .cn-cert td{word-break:break-all;font-family:monospace;font-size:12px}
 .tm-hhead .btn-sm+.btn-sm{margin-left:0}
+
+/* 2.59.0 FortiGate·NSX VM 트래픽 */
+.tm-nsxcard{grid-area:nsx;min-width:0}
+.tm-nhead{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:13px}.tm-nhead input{min-width:200px}
+.tm-nsx{display:grid;grid-template-columns:230px minmax(0,1fr);gap:10px}.tm-nets{max-height:420px;overflow:auto;display:flex;flex-direction:column;gap:4px}
+.tm-nets button{text-align:left;padding:6px 9px;border:1px solid var(--line,#dcdcdc);border-radius:4px;background:transparent;color:inherit;cursor:pointer;font:inherit}.tm-nets button.on{border-color:#ad4a1f;box-shadow:inset 3px 0 0 #ad4a1f}.tm-nets small{display:block;opacity:.8}
+.tm-scroll{max-height:420px;overflow:auto}.tm-blkcard .tm-scroll{max-height:520px}.tm-nbar{min-width:70px}
+.tm-mini{width:80px;height:18px}.tm-mini polyline{fill:none;stroke:#ad4a1f;stroke-width:1.4;vector-effect:non-scaling-stroke}
+.tm-adv{display:flex;flex-direction:column;gap:4px;margin:6px 0}.tm-adv>div{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:5px 8px;border-left:3px solid #8a94a0;font-size:12.5px;background:rgba(127,127,127,.07)}.tm-adv>div.warn{border-left-color:#c27b00}
+.tm-items{font-size:12px;margin-top:6px}.tm-items summary{cursor:pointer}.tm-cli{user-select:all;padding:10px;border:1px solid var(--line,#dcdcdc);border-radius:4px;white-space:pre-wrap}
+.tm-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media (max-width:900px){.tm-nsx{grid-template-columns:1fr}.tm-nets{max-height:160px}.tm-two{grid-template-columns:1fr}}

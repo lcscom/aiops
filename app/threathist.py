@@ -158,8 +158,15 @@ class ThreatHistory:
         if self._fg_min is not None and fg.minute != self._fg_min and fg.deny_src:
             for ip, c in fg.deny_src[-1].items():
                 self.add(ip, 0, c, "fortigate", self.hub.geo.country(ip))
+            for ip, c in fg.last_ok.most_common(300):
+                self.add(ip, 2, c, "fortigate", self.hub.geo.country(ip))
+            for (ip, dst, port), c in fg.last_pair.most_common(500):         # 2.59.0 차단된 통신의 표적
+                if not internal(ip):
+                    self.pair(ip, dst, port, True, 0, c)
+                elif not internal(dst):
+                    self.pair(dst, ip, port, False, 0, c)
         self._fg_min = fg.minute
-        from .threatmap import cc_of_name
+        from .threatmap import FG_THREAT, cc_of_name, fg_blocked, fg_sev
         cur = {}
         for k, r in list(fg.ips.items()):
             c, p = int(r.get("count", 0)), self._fg_prev.get(k, 0)
@@ -168,10 +175,19 @@ class ThreatHistory:
             ip = r.get("srcip", "")
             if d <= 0 or not ip:
                 continue
-            blk = str(r.get("action", "")).lower() in ("dropped", "blocked", "block", "reset", "deny")
-            self.add(ip, 0 if blk else 1, d, "fortigate", cc_of_name(r.get("country", "")) or self.hub.geo.country(ip), r.get("sig", ""))
-            for dst in list(r.get("dst") or [])[:3]:
-                self.pair(ip, dst, "", True, 0 if blk else 1)
+            blk, dst = fg_blocked(r), r.get("last_dst", "")
+            rem = self.hub._remote(ip, dst)
+            cc = (cc_of_name(r.get("country", "")) if rem == ip else "") or self.hub.geo.country(rem)
+            self.add(rem, 0 if blk else 1, d, "fortigate", cc, r.get("sig", ""))
+            if r.get("subtype") not in FG_THREAT:
+                continue
+            sid = int(r["attackid"]) if str(r.get("attackid") or "").isdigit() else 0
+            self.sig("fortigate", sid, r.get("sig", ""), fg_sev(r), d, d if blk else 0)
+            if not internal(rem) and dst:
+                inb, loc = rem == ip, dst if rem == ip else ip
+                self.pair(rem, loc, r.get("last_port", ""), inb, 0 if blk else 1, d)
+                if time.time() - r.get("last", 0) < 120 and not r.get("old"):
+                    self.hub.resp.observe(rem, loc, inb, blk, r.get("sig", ""), sid, fg_sev(r), r.get("last_port", ""))
         self._fg_prev = cur
 
     # ---------------------------------------------------------------- DB
