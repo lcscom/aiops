@@ -16,6 +16,7 @@
 | 커넥터 | `opnsense`(공식 API: CPU 종류·사용률·온도·메모리·pf 상태·인터페이스 bps·IPS 서비스·감시 SID 규칙), `pfsense-api`(pfSense-pkg-RESTAPI v2: 시스템·인터페이스) — GET 만, CPU·온도·상태 테이블 임계 경고 |
 | Redfish | 온도 판독값(ReadingCelsius·임계) 보관 → '서버(Redfish) 최고 온도' |
 | 데모 | demo.enabled 면 합성 값으로 대시보드 채움(실제 IP 와 섞이지 않게 'US-…' 표식) |
+| **서명 키 교체** | 2.30.0~2.54.0 서명 개인키를 분실해 새 Ed25519 키로 교체 — 2.54.0 이하 서버는 적용 전에 `sudo vcf-aiopsctl trust-key add vcf-aiops-2026-12.pub` 를 한 번 실행(지문 `6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab`, docs/PATCH.md) |
 | 권한 | 조회 view, 설정·.mmdb 올리기/지우기 settings, 감사로그 `threatmap.config`·`threatmap.geoip` |
 | 확인하지 못한 것 | 실제 pfSense·OPNsense·Suricata·NSX 장비와 연결해 보지 않음 — 형식은 공식 문서·공개 예제(Netgate filterlog, Suricata eve stats, OPNsense API, pfrest v2 모델, NSX 4.2 API)로 맞추고 합성 값으로 시험. OPNsense `get_rule_info` 응답 형식은 문서에 필드가 없어 일반 형식(enabled·action)을 가정. 안드로이드 앱(운영자·센서)은 바뀐 것이 없어 2.54.0 그대로 |
 
