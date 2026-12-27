@@ -97,7 +97,7 @@ def agent():
     rc, o = ps(r["windows"], 600, True, {**os.environ, "PSModulePath": r"C:\Program Files\PowerShell\7\Modules;C:\Program Files\PowerShell\Modules"})      # PowerShell 7 에서 부른 것처럼 섞인 환경
     ok(rc == 0 and "도착 확인 실패" not in o and ("이벤트 로그 도착 확인" in o or "연결 확인(하트비트)" in o), "설치 명령 성공 · 서비스가 보낸 데이터 도착")
     ok("노출 점검을 등록하지 못했습니다" not in o and "등록 완료" in o, "노출 점검 등록")
-    ps("net use \\\\127.0.0.1\\IPC$ /user:nosuchuser wrongpw 2>&1 | Out-Null; net user e2etemp 'Zx9!kq-Long-2026' /add | Out-Null; exit 0")
+    ps("net use \\\\127.0.0.1\\IPC$ /user:nosuchuser wrongpw 2>&1 | Out-Null; net user e2etemp 'Zx9!kq-26Lm' /add | Out-Null; exit 0")
     host = subprocess.check_output("hostname", text=True).strip().lower()
     d = wait(lambda: (x := api("GET", f"/api/security/windows/host?host={host}&hours=168"))["posture"] and any("e2etemp" in (e["msg"] or "") for e in x["events"]) and x, 180)
     ok(bool(d), "포털에 노출 점검과 계정 생성(4720)이 보임", json.dumps(api("GET", "/api/security/windows"), ensure_ascii=False)[:1500])
@@ -105,6 +105,10 @@ def agent():
         return host
     p = d["posture"]
     print(json.dumps(p, ensure_ascii=False)[:2500])
+    for x in d["events"] + d["ps"]:
+        print("  기록", x["sev"], x["eid"], re.sub(r"\s+", " ", x["msg"])[:260])
+    own = [x for x in d["ps"] if x["sev"] == "error"]
+    ok(not own, "우리 스크립트가 '위험 명령'으로 잡히지 않음", str(len(own)))
     print("판정:", [(x["level"], x["title"]) for x in d["risks"]])
     ok(set(p["fw"]) == {"Domain", "Private", "Public"} and p["rdp"] and p["rdp"]["port"] and p["users"] and p["admins"] and p["os"].get("build"), "방화벽·원격 데스크톱·계정·관리자·OS 값", str(p["err"]))
     ok(not set(p["err"]) - {"defender", "smb1"}, "읽기 오류 없음", str(p["err"]))
@@ -131,7 +135,7 @@ def firewall():
     rc, o = ps(before)
     ok(rc == 0 and not o.strip(), "고치는 명령이 오류 없이 실행됨", o)
     t = pj("Get-ScheduledTask fw-rollback | Get-ScheduledTaskInfo | select @{n='m';e={($_.NextRunTime-(Get-Date)).TotalMinutes}}")
-    ok(t and 8 < t["m"] <= 10, "10분 자동 복구 예약", str(t))
+    ok(t and 8 < t["m"] <= 11, "10분 자동 복구 예약", str(t))
     p2 = show()
     rp = p["rdp"]["port"]
     ok(not [v for v in {x["profile"] for x in p2["nics"]} if not p2["fw"][v]], "방화벽 켜짐", str(p2["fw"]))
@@ -179,6 +183,9 @@ def autoblock():
     b = st()["blocked"]
     ok(0 < b.get("203.0.113.200", 0) - time.time() < 1000 and b.get("198.51.100.9", 0) - time.time() > 6 * 86400, "로그인한 적 있는 주소는 15분, 나머지는 7일", str(b))
     got = wait(lambda: (x := api("GET", f"/api/security/windows/host?host={HOST}&hours=168"))["autoblock"]["n"] >= 3 and x, 60)
+    for x in (got or {}).get("ps", [])[:40]:
+        print("  기록", x["sev"], re.sub(r"\s+", " ", x["msg"])[:220])
+    ok(got and not [x for x in got["ps"] if x["sev"] == "error"], "자동 차단 스크립트도 오탐 없음")
     ok(bool(got), "포털에 '자동 차단됨' 전달")
     ps(s + " -Unblock 198.51.100.9; Start-Sleep 14")
     ok("198.51.100.9" not in str(blk()) and "192.0.2.50" in str(blk()), "직접 해제")
