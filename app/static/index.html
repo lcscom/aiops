@@ -75,7 +75,7 @@
     <a data-nav="dr" id="nav-dr" title="SRM 복구 계획·보호 그룹, VM 스냅숏, vCenter·NSX·SDDC Manager 백업, VM 백업 현황"><svg viewBox="0 0 36 36"><path d="M18 4a14 14 0 1 0 13.6 17.3l-2.9-.7A11 11 0 1 1 26 10.2L22 14h10V4l-3.9 3.9A13.9 13.9 0 0 0 18 4Zm-1.5 6v9.2l7 4.2 1.5-2.5-5.5-3.3V10Z" fill="currentColor"/></svg><span>DR·보호</span><b class="nav-badge" id="dr-badge" hidden></b></a>
     <div class="vnav-h">보안·컴플라이언스</div>
     <a data-nav="assess" id="nav-assess" title="ESXi·vCenter 하드닝·KISA 가상화 점검(HV-01~25)·VMSA/CVE 버전 판독(읽기 전용)"><svg viewBox="0 0 36 36"><path d="M18 2 4 7v9c0 8.6 6 16.4 14 18 8-1.6 14-9.4 14-18V7Zm-1 8h2v9h-2Zm1 15a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2ZM8 9.3l10-3.6 10 3.6V16c0 6.6-4.4 12.8-10 14.6C12.4 28.8 8 22.6 8 16Z" fill="currentColor"/></svg><span>보안 판독</span><b class="nav-badge" id="assess-badge" hidden></b></a>
-    <a data-nav="sec" id="nav-sec" title="FortiGate 방화벽 — 무차별 대입·포트 스캔·IPS 탐지, 트래픽 집계"><svg viewBox="0 0 36 36"><path d="M18 2 5 7v9c0 8.3 5.6 15.6 13 18 7.4-2.4 13-9.7 13-18V7Zm0 3.2 10 3.9V16c0 6.7-4.3 12.6-10 14.8C12.3 28.6 8 22.7 8 16V9.1Zm-1.5 6.3v8h3v-8Zm0 10v3h3v-3Z" fill="currentColor"/></svg><span>보안(방화벽)</span><b class="nav-badge" id="sec-badge" hidden></b></a>
+    <a data-nav="sec" id="nav-sec" title="방화벽·IPS 관제 — 세계 지도·Suricata/NSX IPS·pfSense/OPNsense/FortiGate·트래픽"><svg viewBox="0 0 36 36"><path d="M18 2 5 7v9c0 8.3 5.6 15.6 13 18 7.4-2.4 13-9.7 13-18V7Zm0 3.2 10 3.9V16c0 6.7-4.3 12.6-10 14.8C12.3 28.6 8 22.7 8 16V9.1Zm-1.5 6.3v8h3v-8Zm0 10v3h3v-3Z" fill="currentColor"/></svg><span>보안(방화벽)</span><b class="nav-badge" id="sec-badge" hidden></b></a>
     <a data-nav="vuln" id="nav-vuln" title="내부 취약점 검증 — 침해된 업무 VM 이 어디까지 갈 수 있나: VMware 버전·하드닝·노출·망 분리·네트워크 장비·인증서·지원 종료·KEV 를 묶어 공격 경로를 계속 다시 계산(공격 도구 없음)"><svg viewBox="0 0 36 36"><path d="M18 3 5 8v9c0 8 5.5 14 13 16 7.5-2 13-8 13-16V8Zm0 5 8 3v6c0 5.4-3.4 9.6-8 11.2-4.6-1.6-8-5.8-8-11.2v-6Z" fill="currentColor"/><path d="M17 12h2.6v8H17zm0 10h2.6v2.6H17z" fill="currentColor"/></svg><span>취약점 검증</span><b class="nav-badge" id="vuln-badge" hidden></b></a>
     <div class="vnav-h">비용·리포트</div>
     <a data-nav="bill" id="nav-bill" title="VM 사용량 정산 — 테넌트·프로젝트(클러스터·폴더·태그 매칭)·요율표·기간 보고서·명세서"><svg viewBox="0 0 36 36"><path d="M7 3h22v30l-3.7-2.4L22 33l-4-2.4-4 2.4-3.3-2.4L7 33Zm4 7v2.6h14V10Zm0 6v2.6h14V16Zm0 6v2.6h9V22Z" fill="currentColor"/></svg><span>정산(Billing)</span></a>
@@ -423,8 +423,10 @@
 <div class="drawer" id="drawer-sec" hidden>
   <div class="drawer-box wide tp-box">
     <div class="drawer-head"><h3>보안(방화벽) <small id="sec-sub"></small></h3>
+      <div class="tm-dtabs"><button data-sectab="dash" class="on">관제 대시보드</button><button data-sectab="fg">FortiGate 상세</button></div>
       <div><button class="btn-sm" id="sec-reload">새로 고침</button><button class="x" data-close aria-label="닫기">✕</button></div></div>
-    <div class="pad" id="sec-body"></div>
+    <div class="pad tm-pad" id="sec-dash"></div>
+    <div class="pad" id="sec-body" hidden></div>
   </div>
 </div>
 
@@ -623,6 +625,7 @@
 <script src="/static/system.js"></script>
 <script src="/static/monitors.js"></script>
 <script src="/static/security.js"></script>
+<script src="/static/threatmap.js"></script>
 <script src="/static/ai.js"></script>
 <script src="/static/vmmoves.js"></script>
 <script src="/static/opsmetrics.js"></script>

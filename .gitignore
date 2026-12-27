@@ -19,6 +19,7 @@ docs/out/
 *.qcow2
 *.tgz
 *.tgz.sha256
+*.mmdb
 
 # 파이썬·도구
 __pycache__/

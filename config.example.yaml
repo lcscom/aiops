@@ -631,6 +631,31 @@ connectors:
   #   username: root
   #   password: ${IDRAC_PASS}
 
+  # - name: opnsense-01               # 2.55.0 OPNsense REST(GET 만) — 로그는 syslog(filterlog·Suricata EVE)
+  #   type: opnsense
+  #   host: opnsense.lab
+  #   api_key: ${OPNSENSE_KEY}         # System › Access › Users › API keys(읽기 권한만 준 사용자)
+  #   api_secret: ${OPNSENSE_SECRET}
+  #   wan: wan                         # 트래픽 그래프 인터페이스(비우면 자동)
+  #   watch_sids: [2072960, 2061339]   # 규칙 켜짐·drop 확인
+  # - name: pfsense-01                # 2.55.0 pfSense REST API 패키지 v2(비공식, GET 만)
+  #   type: pfsense-api
+  #   host: pfsense.lab
+  #   api_key: ${PFSENSE_API_KEY}
+
+# 2.55.0 방화벽·IPS 관제 대시보드 — 화면 '대시보드 설정' 값이 우선. IP→국가 DB(.mmdb)는 화면에서 올림(data/geoip.mmdb)
+threatmap:
+  home_lat: 37.5665        # 지도 도착점(본사·전산실)
+  home_lon: 126.978
+  home_label: 본사
+  watch_sids: []           # 반드시 차단돼야 하는 Suricata/NSX SID
+  map_min: 3               # 나라 합계가 이 값 미만이면 선 대신 점만
+  alert_dedupe: 600        # 같은 (센서, SID, 원격 IP) 경보 저장 간격(초)
+  suricata_store: security # security: 경보만 저장 | all: EVE 전부 저장(대량)
+  scan_ports: 50           # filterlog 포트 스캔 판정(1분 차단 목적지 포트 수)
+  nsx_enabled: true        # NSX 커넥터로 IDS/IPS 요약(ids-summary) 조회
+  nsx_interval: 120
+
 # 2.21.0 NSX 세그먼트 트래픽 — 5분마다 세그먼트별 합계 저장(추세), vNIC 목록 캐시
 segtraffic:
   enabled: true

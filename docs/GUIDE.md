@@ -1735,4 +1735,37 @@ server:
 | 여러 대 한 번에 | 목록 위 '여러 대 한 번에'(전체) 또는 사이트 머리의 '이 사이트 한 번에' | 작업 모드·지금 촬영·전송 간격·온도 경고/위험 상한(바꾼 칸만)·평소와 다름 켜기/끄기·원격 명령(재시작·배터리 최적화 제외 요청·권한 요청·경보 음량·권한 부여·화면 켜짐). 장치마다 성공·실패 결과 |
 | 주간 요약 | 목록 위 '주간 요약', 주간·월간 보고서의 '현장 센서 환경' | 최근 7일 장치별 온도·습도·소리 최저/평균/최고, 온도 경고 상한 이상 시간(분), 수신율(받은 값 ÷ 기대 값), 위험·경고 수, 많이 울린 항목. 경보 기록(장치 상세 '경보 기록')은 90일 보관 |
 
+## 67. 방화벽·IPS 관제 대시보드 (2.55.0)
+
+보안 › 보안(방화벽) › **관제 대시보드**(기존 FortiGate 화면은 'FortiGate 상세' 탭). 여러 방화벽·IPS 출처를 한 화면에 모읍니다 — 모두 읽기 전용이며 장비 설정을 바꾸지 않습니다.
+
+| 영역 | 내용 | 출처 |
+| --- | --- | --- |
+| CPU · Thermal Sensors | 방화벽 CPU 모델(코어·스레드)·사용률 추이·메모리, 장비 온도 막대, 서버 BMC 최고 온도 | OPNsense·pfSense REST 커넥터, FortiGate REST, Redfish |
+| IPS 상태 | 정상/확인/주의 판정, 감시 SID(반드시 차단돼야 하는 규칙) 상태, 규칙 로드 실패, 통과한 고·중위험 탐지, 등록/활성 규칙, Drop/Reject, 재로딩 시각, 엔진 가동, 캡처 손실, 마지막 통계 수신 | Suricata EVE `stats`·`alert`, NSX IDS/IPS, OPNsense 규칙 정보 |
+| Traffic Graph | 인터페이스 수신·송신 bps(기본 WAN, 바꿀 수 있음) | OPNsense·pfSense REST |
+| Firewall Map | 나라 → 본사 연결선(주황=차단, 빨강=탐지했지만 통과, 초록=허용), 출발지 점, 휠 확대·끌어 이동·PNG 저장, '보안 순위'(나라·출발지 IP 상위) | Suricata·filterlog·FortiGate·NSX·포털 외부 로그인 |
+| Suricata IPS Blocks | 엔진 통계(처리·허용·차단·차단율, 차단 사유 = 서명 직접 차단 `rules`·차단 연결 후속 `flow_drop`·TCP 스트림 오류 `stream_*`·기타, 누적·비중·직전 5분), TCP 상세(`tcp.*`), 서명 경보(Suricata+NSX), 방화벽 상태(pf 상태 테이블·filterlog 차단 상위 포트) | Suricata EVE `stats`, NSX, OPNsense, filterlog |
+
+**연결 방법**
+
+| 출처 | 설정 |
+| --- | --- |
+| pfSense filterlog | Status › System Logs › Settings › Remote Logging: 이 서버 `:514`, 'Firewall Events' — 앱 이름 `filterlog` 를 자동 인식(분당 집계, 개별 저장 안 함, 1분에 한 출발지가 목적지 포트 50개 이상 차단되면 '포트 스캔 의심') |
+| OPNsense filterlog | System › Settings › Logging › Remote: 이 서버, 응용 `filter (pf)` |
+| Suricata(pfSense 패키지) | Services › Suricata › 인터페이스 › Logs Mgmt/EVE Output: EVE JSON 을 syslog 로, 'alert'·'drop'·'stats' 켜기(IPS 는 인라인 모드여야 차단 통계가 나옴) — 앱 이름 `suricata` 또는 `{"timestamp"…"event_type"…}` 본문을 자동 인식 |
+| Suricata(단독·OPNsense) | `suricata.yaml` 의 `outputs: eve-log: filetype: syslog`, `types: [alert, drop, stats, flow]`(flow 는 허용 연결선 — 양이 많으면 빼기) |
+| NSX IDS/IPS(vDefend) | NSX 커넥터만 있으면 2분마다 `POST /policy/api/v1/infra/settings/firewall/security/intrusion-services/ids-summary`(조회 전용 POST, read 권한) — 첫 조회는 기준선, 이후 늘어난 건수만 지도에 반영 |
+| OPNsense REST | 커넥터 'OPNsense' — API 키/시크릿(읽기 권한만 준 사용자), 감시 SID 를 넣으면 규칙이 켜져 있고 동작이 drop 인지 1시간마다 확인 |
+| pfSense REST | 커넥터 'pfSense' — 비공식 pfSense-pkg-RESTAPI v2 의 API 키(`X-API-Key`), `/api/v2/status/system`·`/status/interfaces` 만 조회 |
+| FortiGate | 기존 syslog 집계(차단 출발지·IPS)를 그대로 지도에 합침(srccountry 이름 → 나라 코드) |
+| 포털 외부 로그인 | 인터넷 쪽 로그인 실패(탐지)·IP 차단(차단)·성공(허용)을 Cloudflare 국가로 표시 |
+
+**IP → 나라**: '대시보드 설정 › IP → 국가 DB' 에 DB-IP 'IP to Country Lite'(CC BY 4.0, 화면에 출처 표기) 또는 MaxMind GeoLite2 Country `.mmdb` 를 올립니다. 이 서버 안에서만 조회하며 IP 를 밖으로 보내지 않습니다. 없으면 FortiGate·Cloudflare 가 알려준 나라만 그립니다. 사설·CGNAT·루프백 대역은 '내부'로 셉니다.
+
+**저장·경보**: Suricata 경보는 (센서, SID, 원격 IP)마다 10분에 1건만 이벤트로 저장(설정), 막지 못한 고·중위험(severity 1·2)만 이상징후 후보, 막은 경보는 한 단계 낮춰 기록만. EVE 의 나머지(stats·flow·drop·dns 등)는 집계만 하고 저장하지 않음('전부' 선택 시 저장). 지도는 최근 60분 분 단위 + 24시간 시 단위(출발지 IP 상한), 서명·엔진 통계는 메모리(재시작 시 초기화).
+
+**감시 SID 판정**: 기간 안에 통과(allowed)가 한 건이라도 있으면 '통과·누락', 장비 규칙이 없거나 꺼져 있으면 '누락', 동작이 drop 이 아니면 '확인', 규칙 켜짐·drop 이거나 탐지가 모두 차단이면 '정상'.
+
+**OPNsense·pfSense 커넥터 경보**: CPU(기본 90%)·온도(85°C)·상태 테이블(90%) 임계, IPS 서비스가 running 이 아니면 경고(15분에 1번).
 

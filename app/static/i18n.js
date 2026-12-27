@@ -32,7 +32,8 @@
   const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // 긴 문구부터 일치(부분 문구가 긴 문구를 먼저 잘라먹지 않게)
   const RE = keys.length ? new RegExp(keys.map(escRe).join("|"), "g") : null;
-  const AMBIG = new Set(["이상", "이하", "갱신", "확인", "사용", "보고", "결과", "기록", "관리", "표시", "시간"]);
+  const AMBIG = new Set(["이상", "이하", "갱신", "확인", "사용", "보고", "결과", "기록", "관리", "표시", "시간",
+    "탐지", "국가", "비중", "올리기"]);   // 2.55.0 대시보드 낱말(문구 전체일 때만 — 문장 속 부분 번역은 그대로)
   const PARTICLES = "으로|에서|까지|부터|에게|이나|은|는|이|가|을|를|에|의|로|와|과|도|만|된|된다|하는|한|할|중";
   const RE_B = keys.length ? new RegExp(`(${keys.map(escRe).join("|")})(${PARTICLES})?`, "g") : null;
   // 숫자가 낀 상대 시간·단위 패턴(사전 치환 전에 적용)

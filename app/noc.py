@@ -31,7 +31,7 @@ DEFAULT_SLOTS: list[dict[str, Any]] = [
     {"id": "srv", "name": "물리 서버", "scope": "서버 BMC(Redfish 실시간 이벤트·부품) · 물리 서버 OS", "sources": ["redfish", "ucs", "baremetal"],
      "types": ["redfish", "ucsm"], "agents": "baremetal"},
     {"id": "vmg", "name": "VM 게스트", "scope": "VM 내부 OS·애플리케이션 로그(에이전트)", "sources": ["vm"], "types": [], "agents": "vm"},
-    {"id": "sec", "name": "보안(방화벽)", "scope": "FortiGate syslog(무차별 대입·스캔·IPS)·REST 상태", "sources": ["fortigate"], "types": ["fortigate"]},
+    {"id": "sec", "name": "보안(방화벽)", "scope": "FortiGate·pfSense·OPNsense·Suricata syslog(무차별 대입·스캔·IPS)·REST 상태", "sources": ["fortigate", "suricata", "pfsense"], "types": ["fortigate", "opnsense", "pfsense-api"]},
     {"id": "net", "name": "네트워크", "scope": "Arista·Cisco 스위치·라우터 — syslog·LLDP/CDP 이웃·인터페이스·MLAG/vPC·BGP",
      "sources": ["arista", "cisco", "network"], "types": ["arista", "cisco", "nxos", "iosxe", "snmp-switch"]},
 ]

@@ -137,6 +137,7 @@ class Engine:
         self.moves.rules()                            # 규칙·보관 기간 적용(DB 저장값 우선)
         from .fortigate import FortiProcessor
         self.fortigate = FortiProcessor(self, cfg.get("fortigate") or {})
+        self.threats = None                                  # 2.55.0 main 에서 ThreatHub 주입(방화벽·IPS 관제)
         self.ha = None                                       # main 에서 HAManager 주입
         self.health = None                                   # main 에서 HealthMonitor 주입
 
@@ -180,6 +181,11 @@ class Engine:
             self.moves.record(ev)
         if ev.source == "fortigate" and not ev.attrs.get("fg_synthetic"):   # 방화벽: 대량 트래픽 집계·위협 탐지
             ev = self.fortigate.handle(ev)
+            if ev is None:
+                self.pipe["aggregated"] = self.pipe.get("aggregated", 0) + 1
+                return True
+        if ev.source in ("pfsense", "suricata") and self.threats is not None and not ev.attrs.get("tm_synthetic"):   # 2.55.0 방화벽·IPS 집계
+            ev = self.threats.handle(ev)
             if ev is None:
                 self.pipe["aggregated"] = self.pipe.get("aggregated", 0) + 1
                 return True

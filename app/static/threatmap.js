@@ -1,0 +1,306 @@
+/* 2.55.0 보안 › 관제 대시보드 — CPU·온도 / IPS 상태 / 트래픽 / 방화벽 지도(세계 연결선) / IPS 차단 통계
+   출처: Suricata EVE·pf filterlog·FortiGate syslog·NSX IDS/IPS·포털 외부 로그인·OPNsense/pfSense REST·Redfish. 읽기 전용. */
+(() => {
+  "use strict";
+  const A = window.AIOPS, esc = A.esc;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const st = {d: null, min: 60, sensor: "", tab: "engine", rank: false, dev: "", timer: null, vb: null, edit: false};
+  const n = v => Math.round(v || 0).toLocaleString();
+  const pct = (a, b) => b ? (a / b * 100) : 0;
+  const tm = ts => ts ? new Date(ts * 1000).toLocaleString("ko-KR", {month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false}) : "-";
+  const hms = ts => ts ? new Date(ts * 1000).toTimeString().slice(0, 8) : "-";
+  const ago = ts => { if (!ts) return "-"; const s = Date.now() / 1000 - ts; return s < 60 ? `${Math.max(0, Math.round(s))}초 전` : s < 3600 ? `${Math.round(s / 60)}분 전` : s < 86400 ? `${Math.round(s / 3600)}시간 전` : `${Math.round(s / 86400)}일 전`; };
+  const bps = v => v >= 1e9 ? `${(v / 1e9).toFixed(2)} Gb` : v >= 1e6 ? `${(v / 1e6).toFixed(2)} Mb` : v >= 1e3 ? `${(v / 1e3).toFixed(1)} Kb` : `${Math.round(v)} b`;
+  const W = () => window.AIOPS_WORLD;
+  const cname = cc => { const w = W(); return cc === "??" ? "국가 미확인" : (w && w.n[cc] ? w.n[cc][0] : cc); };
+  const card = (title, body, cls = "", tools = "") => `<section class="tm-card ${cls}">${title ? `<h4><span>${title}</span>${tools}</h4>` : ""}${body}</section>`;
+
+  function loadWorld() {
+    if (W()) return Promise.resolve();
+    return new Promise(res => { const s = document.createElement("script"); s.src = "/static/worldmap.js"; s.onload = res; s.onerror = res; document.head.appendChild(s); });
+  }
+
+  async function load() {
+    try {
+      await loadWorld();
+      st.d = await A.api("GET", `/api/security/dashboard?minutes=${st.min}&sensor=${encodeURIComponent(st.sensor)}`, undefined, {background: true});
+    } catch (e) { $("#sec-dash").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (!st.edit) render();
+  }
+
+  // ---------------------------------------------------------------- 작은 그래프
+  function spark(pts, w = 220, h = 48, max = 100) {
+    if (pts.length < 2) return `<div class="tm-empty">표본 수집 중</div>`;
+    const t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1, X = t => (t - t0) / Math.max(1, t1 - t0) * w, Y = v => h - Math.min(1, v / max) * (h - 4) - 2;
+    const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
+    const grid = [0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${w}" y1="${h * f}" y2="${h * f}" class="tm-gl"/>`).join("") +
+      Array.from({length: 9}, (_, i) => `<line y1="0" y2="${h}" x1="${w / 8 * i}" x2="${w / 8 * i}" class="tm-gl"/>`).join("");
+    return `<svg viewBox="0 0 ${w} ${h}" class="tm-spark" preserveAspectRatio="none">${grid}<path d="${d}" class="tm-cpu"/></svg>`;
+  }
+
+  function area(series, key, cls, label) {
+    const w = 400, h = 150, pad = 46;
+    if (series.length < 2) return `<div class="tm-sub">${label}</div><div class="tm-empty tall">표본 수집 중(폴링 2회 뒤 표시)</div>`;
+    const mx = Math.max(1, ...series.map(p => Math.max(p[1], p[2])));
+    const nice = [1e3, 5e3, 1e4, 5e4, 1e5, 5e5, 1e6, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8, 5e8, 1e9, 2.5e9, 1e10].find(x => x * 1 >= mx) || mx;
+    const t0 = series[0][0], t1 = series[series.length - 1][0], X = t => pad + (t - t0) / Math.max(1, t1 - t0) * (w - pad - 4), Y = v => h - 14 - v / nice * (h - 22);
+    const pa = (i, c) => { const d = series.map((p, k) => `${k ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[i]).toFixed(1)}`).join(""); return `<path d="${d}L${X(t1)},${h - 14}L${X(t0)},${h - 14}Z" class="tm-area ${c}"/><path d="${d}" class="tm-aline ${c}"/>`; };
+    const ticks = [0.2, 0.4, 0.6, 0.8, 1].map(f => `<line x1="${pad}" x2="${w}" y1="${Y(nice * f)}" y2="${Y(nice * f)}" class="tm-gl"/><text x="${pad - 4}" y="${Y(nice * f) + 3}" class="tm-ax" text-anchor="end">${bps(nice * f)}</text>`).join("");
+    const other = key === 1 ? 2 : 1;
+    return `<div class="tm-sub">${label}</div><svg viewBox="0 0 ${w} ${h}" class="tm-areas">${ticks}${pa(other, cls === "in" ? "out ghost" : "in ghost")}${pa(key, cls)}
+      <text x="${pad}" y="${h - 2}" class="tm-ax">${hms(t0).slice(0, 5)}</text><text x="${w}" y="${h - 2}" class="tm-ax" text-anchor="end">${hms(t1).slice(0, 5)}</text></svg>`;
+  }
+
+  // ---------------------------------------------------------------- 카드
+  function cpuCard(d) {
+    const devs = d.devices;
+    if (!devs.length) return card("CPU", `<div class="tm-empty">방화벽 REST 커넥터 없음<br><small>운영 설정 › 커넥터 › OPNsense / pfSense / FortiGate</small></div>`, "tm-cpucard");
+    const x = devs.find(v => (v.hostname || v.connector) === st.dev) || devs[0];
+    const sel = devs.length > 1 ? `<select class="tm-sel" data-dev>${devs.map(v => `<option ${v === x ? "selected" : ""}>${esc(v.hostname || v.connector)}</option>`).join("")}</select>` : "";
+    const core = x.cores ? ` (${x.cores} cores${x.threads ? `, ${x.threads} threads` : ""})` : "";
+    return card("CPU", `${sel}<div class="tm-cpu-model">${esc(x.cpu_model || x.kind)}${core}</div>
+      <div class="tm-cpu-row"><b>Total</b><span class="${(x.cpu || 0) >= 90 ? "bad" : ""}">${x.cpu != null ? Math.round(x.cpu) + "%" : "-"}</span></div>
+      ${spark(x.cpu_series || [])}
+      <div class="tm-foot">${esc(x.kind)} · ${x.online ? "수집 중" : '<b class="bad">수신 끊김</b>'}${x.mem != null ? ` · MEM ${Math.round(x.mem)}%` : ""}${x.error ? ` · <span class="bad">${esc(x.error)}</span>` : ""}</div>`, "tm-cpucard");
+  }
+
+  function thermalCard(d) {
+    const devs = d.devices, x = devs.find(v => (v.hostname || v.connector) === st.dev) || devs[0];
+    const bar = (label, c, warn) => { const lim = warn || 85, cls = c >= lim ? "bad" : c >= lim - 15 ? "warn" : "ok";
+      return `<div class="tm-therm"><span>${esc(label)}</span><div class="tm-tbar"><i class="${cls}" style="width:${Math.min(100, Math.max(8, c))}%">${c.toFixed(1)}°C</i></div></div>`; };
+    const fw = x && (x.temps || []).filter(t => t.c != null).map(t => bar(t.name, t.c)).join("");
+    const hw = d.hardware.slice(0, 6).map(h => bar(h.host, h.max, h.warn)).join("");
+    const body = (fw ? fw : x ? `<div class="tm-empty small">장비가 온도를 보내지 않음</div>` : "") +
+      (hw ? `<div class="tm-sub2">서버(Redfish) 최고 온도</div>${hw}` : "") || `<div class="tm-empty">온도 출처 없음</div>`;
+    return card(`Thermal Sensors <span class="tm-q" title="방화벽 장비(OPNsense·pfSense REST)와 서버 BMC(Redfish) 온도. 막대 색: 경고 임계 15°C 전 주황, 임계 이상 빨강">?</span>`, body, "tm-thermcard");
+  }
+
+  function ipsCard(d) {
+    const e = d.engine || {}, w = d.watch || [], sigs = d.signatures || [];
+    const has = (e.sensors || []).length || sigs.length;
+    if (!has) return card("IPS 상태", `<div class="tm-empty tall">Suricata·NSX IDS/IPS 데이터가 아직 없습니다
+      <small>pfSense: Services › Suricata › 인터페이스 › EVE Output → syslog, Stats 켜기 · OPNsense: Intrusion Detection 은 syslog 로 eve 전송 · NSX: 커넥터만 있으면 자동</small></div>`, "tm-ipscard");
+    const eng = (e.engines || [])[0] || {};
+    const failed = (e.engines || []).reduce((s, x) => s + (x.rules_failed || 0), 0);
+    const stale = e.ts && Date.now() / 1000 - e.ts > 300;
+    const leaked = sigs.filter(s => s.sev <= 2 && s.window > s.window_blocked).reduce((a, s) => a + s.window - s.window_blocked, 0);
+    const wbad = w.filter(x => x.state === "bad").length, wok = w.filter(x => x.state === "ok").length;
+    const state = (failed || wbad || stale) ? ["bad", "주의"] : (leaked || w.some(x => x.state === "warn")) ? ["warn", "확인"] : ["ok", "정상"];
+    const sensors = (e.sensors || []).length > 1 ? `<select class="tm-sel" data-sensor>${e.sensors.map(s => `<option ${s.name === e.sensor ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : "";
+    const kv = (k, v, cls = "") => `<tr><th>${k}</th><td class="${cls}">${v}</td></tr>`;
+    const cap = e.capture || {}, kd = cap.kernel_drops || 0, kp = cap.kernel_packets || 0;
+    return card("", `<div class="tm-ips-head"><span class="tm-state ${state[0]}">${state[1]}</span><span>${e.sensor ? `${esc(e.sensor)} · ` : ""}${e.ips_mode ? "Suricata IPS(인라인)" : e.sensor ? "Suricata IDS" : "NSX IDS/IPS"} · 규칙·차단·재로딩 확인</span>${sensors}<button class="btn-sm" data-act="reload">새로 고침</button></div>
+      <div class="tm-stats3">
+        <div><small>감시 SID 정상</small><b class="${wbad ? "bad" : ""}">${w.length ? `${wok} / ${w.length}` : "-"}</b></div>
+        <div><small>규칙 로드 실패</small><b class="${failed ? "bad" : ""}">${e.engines && e.engines.length ? n(failed) : "-"}</b></div>
+        <div><small>통과한 고·중위험 탐지</small><b class="${leaked ? "bad" : ""}">${n(leaked)}</b></div></div>
+      ${w.length ? `<div class="tm-watch">${w.map(x => `<div class="${x.state}" title="${esc(x.why)}"><code>${x.sid}</code> <span>${esc(x.sig || "-")}</span><b>${x.state === "ok" ? "Drop" : x.state === "bad" ? "통과·누락" : x.state === "warn" ? "확인" : "?"}</b></div>`).join("")}</div>` : ""}
+      <table class="tm-kv"><tbody>
+        ${kv("등록 / 활성 규칙", eng.rules_loaded != null ? `${n((eng.rules_loaded || 0) + (eng.rules_failed || 0) + (eng.rules_skipped || 0))} / ${n(eng.rules_loaded)}` : "-")}
+        ${kv("Drop / Reject", e.ips_mode ? `${n(e.blocked)} / ${n(e.rejected)}` : "-")}
+        ${kv("재로딩 완료", eng.last_reload ? `${esc(String(eng.last_reload).replace("T", " ").slice(0, 19))}${failed ? ` · <span class="bad">실패 ${failed}</span>` : " · 경고 0"}` : "-")}
+        ${kv("엔진 가동", e.since ? `${tm(e.since)} 부터${e.restarted ? ` · <span class="warn">재시작 ${tm(e.restarted)}</span>` : ""}` : "-")}
+        ${kv("캡처 손실", kp ? `${pct(kd, kp).toFixed(3)}% (${n(kd)} / ${n(kp)})` : "-", kp && pct(kd, kp) > 1 ? "bad" : "")}
+        ${kv("최근 경보(5분)", e.sensor ? n(e.alerts5) : "-")}
+        ${kv("마지막 통계 수신", e.ts ? `${tm(e.ts)}${stale ? ' · <span class="bad">5분 넘게 끊김</span>' : ""}` : "-")}
+      </tbody></table>
+      <div class="tm-foot">KST · 화면 ${hms(d.now)} · 10초마다 조회${d.nsx && Object.keys(d.nsx).length ? ` · NSX ${Object.entries(d.nsx).map(([k, v]) => `${esc(k)} ${v.error ? `<span class="bad">${esc(v.error)}</span>` : ago(v.ts)}`).join(", ")}` : ""}</div>`, "tm-ipscard");
+  }
+
+  function trafficCard(d) {
+    const opts = [];
+    d.devices.forEach(v => Object.entries(v.traffic || {}).forEach(([i, s]) => { if (s.length) opts.push({k: `${v.hostname || v.connector}|${i}`, dev: v, i, s, sum: s.reduce((a, p) => a + p[1] + p[2], 0)}); }));
+    if (!opts.length) return card("Traffic Graph", `<div class="tm-empty tall">인터페이스 트래픽 출처 없음<small>OPNsense / pfSense REST 커넥터를 추가하면 WAN 수신·송신(bps)이 그려집니다</small></div>`, "tm-trafcard");
+    let cur = opts.find(o => o.k === st.iface);
+    if (!cur) cur = opts.find(o => o.dev.wan && o.i === o.dev.wan) || opts.find(o => /^wan$/i.test(o.i)) || opts.sort((a, b) => b.sum - a.sum)[0];
+    const sel = `<select class="tm-sel" data-iface>${opts.map(o => `<option value="${esc(o.k)}" ${o === cur ? "selected" : ""}>${esc(o.k.replace("|", " · "))}</option>`).join("")}</select>`;
+    const last = cur.s[cur.s.length - 1];
+    return card("Traffic Graph", `${sel}${area(cur.s, 1, "in", `Traffic In <small>${bps(last[1])}ps</small>`)}${area(cur.s, 2, "out", `Traffic Out <small>${bps(last[2])}ps</small>`)}`, "tm-trafcard");
+  }
+
+  function mapSvg(m) {
+    const w = W();
+    if (!w) return `<div class="tm-empty tall">지도 데이터를 불러오지 못했습니다</div>`;
+    const P = (lon, lat) => [(lon + 180) / 360 * w.w, (w.lat_top - lat) / (w.lat_top - w.lat_bot) * w.h];
+    const [hx, hy] = P(m.home.lon, m.home.lat);
+    const land = Object.values(w.paths).map(p => `<path d="${p}"/>`).join("");
+    const mn = st.d.config.map_min;
+    const rows = m.countries.filter(c => c.cc !== "??" && w.c[c.cc]);
+    const mx = Math.max(1, ...rows.map(c => c.block + c.alert + c.allow));
+    let arcs = "", dots = "";
+    rows.forEach((c, i) => {
+      const [x, y] = w.c[c.cc], tot = c.block + c.alert + c.allow;
+      const kind = c.alert > c.block ? "alert" : c.block ? "block" : "allow";
+      const sw = (0.6 + Math.log10(1 + tot) / Math.log10(1 + mx) * 2.8).toFixed(2);
+      const dist = Math.hypot(hx - x, hy - y), mxp = (x + hx) / 2, myp = (y + hy) / 2 - Math.min(160, dist * 0.32);
+      const tip = `${cname(c.cc)} — 차단 ${n(c.block)} · 탐지 ${n(c.alert)} · 허용 ${n(c.allow)} · 출발지 ${c.ips}곳 (${c.src.map(s => ({suricata: "Suricata", filterlog: "pf", fortigate: "FortiGate", nsx: "NSX", portal: "포털"})[s] || s).join(", ")})`;
+      if (c.drawn && c.cc !== "LAN" && dist > 2) arcs += `<path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-arc ${kind}" stroke-width="${sw}" style="animation-delay:-${(i % 7) * 0.4}s"><title>${esc(tip)}</title></path>`;
+      const r = (2.2 + Math.log10(1 + c.ips) * 2.2).toFixed(1);
+      dots += `<g class="tm-dot ${kind}${c.drawn ? "" : " faint"}" data-cc="${c.cc}"><circle cx="${x}" cy="${y}" r="${(+r + 2.6).toFixed(1)}" class="ring"/><circle cx="${x}" cy="${y}" r="${r}"/><title>${esc(tip)}${c.drawn ? "" : ` · 임계(${mn}) 미만`}</title></g>`;
+    });
+    const vb = st.vb || [0, 0, w.w, w.h];
+    return `<svg viewBox="${vb.join(" ")}" class="tm-map" id="tm-map" xmlns="http://www.w3.org/2000/svg"><rect x="-500" y="-500" width="${w.w + 1000}" height="${w.h + 1000}" class="tm-sea"/>
+      <g class="tm-land">${land}</g><g>${arcs}</g><g>${dots}</g>
+      <g class="tm-home"><circle cx="${hx}" cy="${hy}" r="7" class="pulse"/><circle cx="${hx}" cy="${hy}" r="4.5"/><path d="M${hx - 3},${hy + 1.4}L${hx},${hy - 2.2}L${hx + 3},${hy + 1.4}V${hy + 3}H${hx - 3}Z" class="house"/><title>${esc(m.home.label)}</title></g></svg>`;
+  }
+
+  function mapCard(d) {
+    const m = d.map, t = m.totals, g = m.geoip;
+    const tools = `<span class="tm-tools"><button class="tm-ic" data-act="map-reset" title="전체 보기">⌖</button><button class="tm-ic" data-act="map-png" title="PNG 저장">⎙</button></span>`;
+    const rank = st.rank ? `<div class="tm-rank"><table class="tm-t"><thead><tr><th>국가</th><th>차단</th><th>탐지</th><th>허용</th><th>출발지</th></tr></thead><tbody>${m.countries.slice(0, 15).map(c => `<tr><td>${esc(cname(c.cc))}</td><td>${n(c.block)}</td><td class="${c.alert ? "bad" : ""}">${n(c.alert)}</td><td>${n(c.allow)}</td><td>${c.ips}</td></tr>`).join("") || '<tr><td colspan="5">없음</td></tr>'}</tbody></table>
+      <table class="tm-t"><thead><tr><th>출발지 IP</th><th>국가</th><th>차단</th><th>탐지</th><th>출처</th><th>최근 서명·장비</th><th>마지막</th></tr></thead><tbody>${m.ips.slice(0, 25).map(r => `<tr><td><code>${esc(r.ip)}</code></td><td>${esc(r.cc ? cname(r.cc) : r.fg_country || "?")}</td><td>${n(r.block)}</td><td class="${r.alert ? "bad" : ""}">${n(r.alert)}</td><td class="small">${esc(r.src.join(", "))}</td><td class="small">${esc(r.sig || r.dev || "")}</td><td class="small">${ago(r.last)}</td></tr>`).join("") || '<tr><td colspan="7">없음</td></tr>'}</tbody></table></div>` : "";
+    const geo = g.loaded ? "" : `<div class="tm-geo-warn">IP → 국가 DB(.mmdb)가 없어 FortiGate·Cloudflare 가 알려준 국가만 표시합니다 — 아래 '대시보드 설정'에서 DB-IP Lite 또는 GeoLite2 Country 파일을 올리세요${g.error ? ` (${esc(g.error)})` : ""}</div>`;
+    return card("Firewall Map", `${geo}<div class="tm-mapwrap">${mapSvg(m)}<div class="tm-legend"><i class="block"></i>차단 <i class="alert"></i>탐지(통과) <i class="allow"></i>허용</div></div>
+      <div class="tm-foot">${n(t.flows)} 활성 출발지 · ${n(t.blocked_sources)} 차단 출발지 · ${n(t.below)} 임계 미만 · ${n(t.countries)}개국${t.unknown ? ` · 국가 미확인 ${n(t.unknown)}` : ""}${t.internal ? ` · 내부 ${n(t.internal)}` : ""} · <a href="#" data-act="rank">보안 순위 ${st.rank ? "▴" : "▾"}</a>${g.loaded ? ` <span class="tm-attr">${/dbip|db-ip/i.test(g.type + g.description) ? "IP 위치: DB-IP(CC BY 4.0)" : "IP 위치: " + esc(g.type)}</span>` : ""}</div>${rank}`, "tm-mapcard", tools);
+  }
+
+  function blocksCard(d) {
+    const e = d.engine || {};
+    const tabs = [["engine", "엔진 통계"], ["tcp", "TCP 상세"], ["sigs", "서명 경보"], ["fw", "방화벽 상태"]];
+    let body = "";
+    if (st.tab === "engine") {
+      if (!e.sensor) body = `<div class="tm-empty tall">Suricata 통계(eve stats)가 아직 없습니다<small>EVE 출력에서 stats 를 켜면(기본 8초 주기) 처리·허용·차단·차단 사유가 표시됩니다</small></div>`;
+      else {
+        const r5 = e.recent5 || {};
+        body = `<div class="tm-since">가동 누적 ${tm(e.since)} ~ ${tm(e.ts)}${e.sensors.length > 1 ? ` · ${esc(e.sensor)}` : ""}</div>
+          <div class="tm-stats4"><div><small>처리 패킷</small><b>${n(e.processed)}</b></div><div><small>허용</small><b>${n(e.accepted)}</b></div>
+            <div><small>차단</small><b class="bad">${n(e.blocked)}</b></div><div><small>차단율</small><b>${(e.block_rate || 0).toFixed(3)}%</b></div></div>
+          <table class="tm-t tm-reasons"><thead><tr><th>차단 사유</th><th>누적</th><th>비중</th><th>직전 5분</th></tr></thead><tbody>
+            ${e.reasons.map(r => `<tr title="${esc(Object.entries(r.parts).map(([k, v]) => `${k} ${n(v)}`).join(" · "))}"><td><i class="sw ${r.key}"></i>${esc(r.label)}</td><td>${n(r.total)}</td><td><div class="tm-pbar ${r.key}"><i style="width:${r.pct}%"></i></div>${r.pct}%</td><td>${r.recent5 ? `+${n(r.recent5)}` : "0"}</td></tr>`).join("")}
+            <tr class="sum"><td>전체 차단</td><td>${n(e.drop_reason_total)}</td><td>100.0%</td><td>+${n(e.reasons.reduce((a, r) => a + r.recent5, 0))}</td></tr></tbody></table>
+          ${e.ips_mode ? "" : `<p class="tm-note">ips.* 카운터가 없어 IDS(탐지 전용) 모드로 보입니다 — 차단 통계는 인라인(IPS) 모드에서만 나옵니다.</p>`}
+          <p class="tm-note">직전 5분: 허용 +${n(r5.accepted)} · 차단 +${n(r5.blocked)} · 패킷 +${n(r5.pkts)}</p>`;
+      }
+    } else if (st.tab === "tcp") {
+      body = e.tcp && e.tcp.length ? `<table class="tm-t"><thead><tr><th>카운터(tcp.*)</th><th>누적</th><th>직전 5분</th></tr></thead><tbody>${e.tcp.map(r => `<tr><td><code>${esc(r.key)}</code></td><td>${n(r.total)}</td><td>${r.recent5 ? "+" + n(r.recent5) : "0"}</td></tr>`).join("")}</tbody></table>
+        ${e.flow && Object.keys(e.flow).length ? `<table class="tm-t"><thead><tr><th>flow.*</th><th>값</th></tr></thead><tbody>${Object.entries(e.flow).slice(0, 16).map(([k, v]) => `<tr><td><code>${esc(k)}</code></td><td>${n(v)}</td></tr>`).join("")}</tbody></table>` : ""}`
+        : `<div class="tm-empty tall">TCP 카운터 없음</div>`;
+    } else if (st.tab === "sigs") {
+      const s = d.signatures;
+      body = s.length ? `<table class="tm-t"><thead><tr><th>출처</th><th>SID</th><th>서명</th><th>위험도</th><th>최근 동작</th><th>${st.min < 60 ? st.min + "분" : st.min / 60 + "시간"}</th><th>누적</th><th>마지막</th></tr></thead><tbody>
+        ${s.slice(0, 60).map(r => `<tr><td class="small">${r.src === "nsx" ? "NSX" : "Suricata"}</td><td><code>${r.sid}</code></td><td title="${esc(r.cat)}${r.ips.length ? " · " + esc(r.ips.join(", ")) : ""}">${esc(r.sig)}${r.cve && r.cve.length ? ` <small class="muted">${esc(r.cve.join(", "))}</small>` : ""}</td>
+          <td><span class="tm-sev s${r.sev}">${r.sev_text || ["", "높음", "중간", "낮음"][r.sev] || r.sev}</span></td><td class="${r.last_action === "blocked" ? "" : "bad"}">${r.last_action === "blocked" ? "차단" : "통과"}</td>
+          <td>${n(r.window)}${r.window_blocked && r.window_blocked !== r.window ? ` <small>(차단 ${n(r.window_blocked)})</small>` : ""}</td><td>${n(r.count)}</td><td class="small">${ago(r.last)}</td></tr>`).join("")}</tbody></table>` : `<div class="tm-empty tall">이 기간 서명 경보 없음</div>`;
+    } else {
+      const fw = d.devices.filter(v => v.states && v.states.limit), fl = d.filterlog;
+      body = (fw.map(v => `<div class="tm-pf"><b>${esc(v.hostname || v.connector)}</b> 상태 테이블 ${n(v.states.current)} / ${n(v.states.limit)}<div class="tm-pbar ${pct(v.states.current, v.states.limit) >= 90 ? "rules" : "stream"}"><i style="width:${pct(v.states.current, v.states.limit).toFixed(1)}%"></i></div></div>`).join("") +
+        fl.map(f => `<div class="tm-pf"><b>${esc(f.host)}</b> filterlog 최근 60분 — 차단 ${n(f.block)} · 허용 ${n(f.pass)} ${f.online ? "" : '<span class="bad">수신 끊김</span>'}
+          ${f.top_ports.length ? `<div class="small">차단 상위 포트: ${f.top_ports.map(p => `<code>${esc(p.port)}</code> ${n(p.count)}`).join(" · ")}</div>` : ""}</div>`).join("")) ||
+        `<div class="tm-empty tall">상태 테이블·filterlog 출처 없음<small>pfSense/OPNsense: Status › System Logs › Settings › Remote Logging 에 이 서버(514) 추가, 'Firewall Events' 선택</small></div>`;
+    }
+    return card("Suricata IPS Blocks", `<div class="tm-tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${st.tab === k ? "on" : ""}">${l}</button>`).join("")}<span class="tm-tabr">${e.ts ? `자동 수집 · ${hms(e.ts)}` : ""}</span></div>${body}`, "tm-blkcard");
+  }
+
+  function cfgHtml(d) {
+    const c = d.config, g = d.map.geoip;
+    return `<details class="tm-cfg"><summary><b>대시보드 설정</b> <span class="small muted">본사 위치·감시 SID·지도 임계·IP 위치 DB</span></summary>
+      <div class="tm-form">
+        <label><span>본사(지도 도착점) 이름</span><input data-k="home_label" value="${esc(c.home_label)}"></label>
+        <label><span>위도</span><input type="number" step="0.0001" data-k="home_lat" value="${c.home_lat}"></label>
+        <label><span>경도</span><input type="number" step="0.0001" data-k="home_lon" value="${c.home_lon}"></label>
+        <label><span>지도 선 임계(출발지 이벤트 수)</span><input type="number" min="1" data-k="map_min" value="${c.map_min}"></label>
+        <label class="wide"><span>감시 SID(반드시 차단돼야 하는 규칙, 쉼표 구분)</span><input data-k="watch_sids" value="${esc((c.watch_sids || []).join(", "))}"></label>
+        <label><span>같은 경보 묶음(초)</span><input type="number" min="10" data-k="alert_dedupe" value="${c.alert_dedupe}"></label>
+        <label><span>Suricata EVE 저장</span><select data-k="suricata_store"><option value="security" ${c.suricata_store === "security" ? "selected" : ""}>경보만(권장)</option><option value="all" ${c.suricata_store === "all" ? "selected" : ""}>전부(대량)</option></select></label>
+        <label><span>포트 스캔 판정(1분 차단 포트 수)</span><input type="number" min="5" data-k="scan_ports" value="${c.scan_ports}"></label>
+        <label><span>NSX IDS/IPS 요약 조회</span><select data-k="nsx_enabled"><option value="1" ${c.nsx_enabled ? "selected" : ""}>켜기</option><option value="0" ${c.nsx_enabled ? "" : "selected"}>끄기</option></select></label>
+      </div><button class="btn-sm solid" data-act="save">저장</button>
+      <div class="tm-geo"><b>IP → 국가 DB</b> ${g.loaded ? `${esc(g.type)} · ${g.built ? new Date(g.built * 1000).toISOString().slice(0, 10) : ""} · ${(g.size / 1048576).toFixed(1)}MB <button class="btn-sm" data-act="geo-del">지우기</button>` : '<span class="muted">없음</span>'}
+        <input type="file" accept=".mmdb" id="tm-geofile"> <button class="btn-sm" data-act="geo-up">올리기</button>
+        <p class="small muted">DB-IP 'IP to Country Lite'(무료, CC BY 4.0 — 화면에 출처 표시) 또는 MaxMind GeoLite2 Country 의 .mmdb 파일. 이 서버 안에서만 조회하고 IP 를 외부로 보내지 않습니다.</p></div></details>`;
+  }
+
+  function render() {
+    const d = st.d;
+    const s = d.sources, on = Object.entries({suricata: "Suricata", filterlog: "pf filterlog", fortigate: "FortiGate", nsx: "NSX IDS/IPS", portal: "포털 외부 로그인", rest: "방화벽 REST"}).map(([k, l]) => `<span class="tm-src ${s[k] ? "on" : ""}">${l}</span>`).join("");
+    $("#sec-dash").innerHTML = `<div class="tm-bar"><div class="inv-chips">${[15, 60, 360, 1440].map(m => `<button data-min="${m}" class="${st.min === m ? "on" : ""}">${m < 60 ? m + "분" : m / 60 + "시간"}</button>`).join("")}</div><div class="tm-srcs">${on}</div></div>
+      <div class="tm-grid">
+        <div class="tm-col1">${cpuCard(d)}${thermalCard(d)}</div>${ipsCard(d)}${trafficCard(d)}${mapCard(d)}${blocksCard(d)}
+      </div>${A.can("settings") ? cfgHtml(d) : ""}`;
+    wireMap();
+  }
+
+  function wireMap() {
+    const svg = $("#tm-map"), w = W();
+    if (!svg || !w) return;
+    let drag = null;
+    const vb = () => svg.getAttribute("viewBox").split(" ").map(Number);
+    svg.addEventListener("wheel", e => {
+      e.preventDefault();
+      const [x, y, vw, vh] = vb(), r = svg.getBoundingClientRect(), f = e.deltaY > 0 ? 1.2 : 1 / 1.2;
+      const nw = Math.min(w.w, Math.max(w.w / 8, vw * f)), nh = nw * w.h / w.w;
+      const px = x + (e.clientX - r.left) / r.width * vw, py = y + (e.clientY - r.top) / r.height * vh;
+      st.vb = [px - (px - x) * nw / vw, py - (py - y) * nh / vh, nw, nh].map(v => +v.toFixed(1));
+      svg.setAttribute("viewBox", st.vb.join(" "));
+    }, {passive: false});
+    svg.addEventListener("pointerdown", e => { drag = {x: e.clientX, y: e.clientY, v: vb()}; svg.setPointerCapture(e.pointerId); });
+    svg.addEventListener("pointermove", e => {
+      if (!drag) return;
+      const r = svg.getBoundingClientRect(), [x, y, vw, vh] = drag.v;
+      st.vb = [x - (e.clientX - drag.x) / r.width * vw, y - (e.clientY - drag.y) / r.height * vh, vw, vh].map(v => +v.toFixed(1));
+      svg.setAttribute("viewBox", st.vb.join(" "));
+    });
+    svg.addEventListener("pointerup", () => { drag = null; });
+  }
+
+  function png() {
+    const svg = $("#tm-map"); if (!svg) return;
+    const css = [...document.styleSheets].flatMap(s => { try { return [...s.cssRules].map(r => r.cssText).filter(t => /\.tm-/.test(t)); } catch (_e) { return []; } }).join("\n");
+    const c = svg.cloneNode(true); const sty = document.createElementNS("http://www.w3.org/2000/svg", "style"); sty.textContent = css; c.insertBefore(sty, c.firstChild);
+    const [, , vw, vh] = svg.getAttribute("viewBox").split(" ").map(Number), scale = 1600 / vw;
+    c.setAttribute("width", 1600); c.setAttribute("height", Math.round(vh * scale));
+    const img = new Image();
+    img.onload = () => { const cv = document.createElement("canvas"); cv.width = 1600; cv.height = Math.round(vh * scale); const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0);
+      const a = document.createElement("a"); a.download = `firewall-map-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "")}.png`; a.href = cv.toDataURL("image/png"); a.click(); };
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(c));
+  }
+
+  function wire() {
+    const b = $("#sec-dash");
+    b.addEventListener("click", async e => {
+      const m = e.target.closest("[data-min]"); if (m) { st.min = +m.dataset.min; load(); return; }
+      const t = e.target.closest("[data-tab]"); if (t) { st.tab = t.dataset.tab; render(); return; }
+      const a = e.target.closest("[data-act]"); if (!a) return;
+      e.preventDefault();
+      const act = a.dataset.act;
+      if (act === "reload") load();
+      else if (act === "rank") { st.rank = !st.rank; render(); }
+      else if (act === "map-reset") { st.vb = null; render(); }
+      else if (act === "map-png") png();
+      else if (act === "save") {
+        const body = {};
+        $$(".tm-form [data-k]", b).forEach(i => { const k = i.dataset.k; body[k] = k === "nsx_enabled" ? i.value === "1" : i.type === "number" ? +i.value : k === "watch_sids" ? i.value.split(/[\s,]+/).filter(Boolean) : i.value; });
+        try { await A.api("PUT", "/api/security/dashboard/config", body); A.ok("저장됨", "관제 대시보드 설정"); st.edit = false; load(); } catch (err) { A.fail("저장 실패", err); }
+      } else if (act === "geo-up") {
+        const f = $("#tm-geofile").files[0]; if (!f) return A.fail("파일", new Error(".mmdb 파일을 고르세요"));
+        try { const r = await fetch("/api/security/geoip", {method: "POST", body: f, headers: {"x-requested-with": "aiops", "content-type": "application/octet-stream"}, credentials: "same-origin"});
+          const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status); A.ok("IP 위치 DB", `${j.geoip.type} 적용`); st.edit = false; load(); } catch (err) { A.fail("올리기 실패", err); }
+      } else if (act === "geo-del") { try { await A.api("DELETE", "/api/security/geoip"); st.edit = false; load(); } catch (err) { A.fail("지우기 실패", err); } }
+    });
+    b.addEventListener("change", e => {
+      if (e.target.matches("[data-sensor]")) { st.sensor = e.target.value; load(); }
+      else if (e.target.matches("[data-dev]")) { st.dev = e.target.value; render(); }
+      else if (e.target.matches("[data-iface]")) { st.iface = e.target.value; render(); }
+    });
+    b.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("tm-cfg")) st.edit = e.target.open; }, true);
+  }
+
+  function showTab(k) {
+    $$("#drawer-sec [data-sectab]").forEach(x => x.classList.toggle("on", x.dataset.sectab === k));
+    $("#sec-dash").hidden = k !== "dash"; $("#sec-body").hidden = k !== "fg";
+    if (k === "dash") load();
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    if (!$("#sec-dash")) return;
+    wire();
+    $$("#drawer-sec [data-sectab]").forEach(x => x.addEventListener("click", () => showTab(x.dataset.sectab)));
+    $("#nav-sec").addEventListener("click", () => {
+      showTab($("#sec-body").hidden ? "dash" : "fg");
+      clearInterval(st.timer);
+      st.timer = setInterval(() => { if ($("#drawer-sec").hidden) clearInterval(st.timer); else if (!$("#sec-dash").hidden) load(); }, 10000);
+    });
+    window.AIOPS_SECDASH = {load, state: st};
+  });
+})();

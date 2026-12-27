@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .base import Connector
 from .demo import DemoGenerator
+from .firewall import OpnsenseConnector, PfsenseConnector
 from .fortigate import FortiGateConnector
 from .ucsm import UcsManagerConnector
 from .kubernetes import VksConnector
@@ -30,6 +31,8 @@ REGISTRY: dict[str, type[Connector]] = {
     "ilo": RedfishConnector,
     "idrac": RedfishConnector,
     "fortigate": FortiGateConnector,
+    "opnsense": OpnsenseConnector,     # 2.55.0 OPNsense REST(CPU·온도·상태 테이블·인터페이스·IPS 규칙) — 로그는 syslog(filterlog·Suricata EVE)
+    "pfsense-api": PfsenseConnector,   # 2.55.0 pfSense REST API 패키지 v2(시스템·인터페이스)
     "arista": AristaEosConnector,      # Arista EOS eAPI — 상태·LLDP·MLAG·BGP(로그는 syslog)
     "cisco": CiscoAutoConnector,       # Cisco — platform: auto(NX-API → RESTCONF → SNMP) | nxos | iosxe | snmp
     "nxos": CiscoNxosConnector,

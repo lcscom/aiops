@@ -81,6 +81,11 @@ def classify(app: str, host: str, msg: str, sd: dict | None = None, peer: str = 
     for rx, src in HOST_MAP:
         if rx.search(host or "") or (peer and rx.search(peer)):
             return src
+    a0 = (app or "").lower().strip()
+    if a0 == "filterlog":                               # 2.55.0 pfSense/OPNsense pf 방화벽 로그(CSV)
+        return "pfsense"
+    if a0 == "suricata" or (a0 in ("", "-") and (msg or "").lstrip().startswith('{"timestamp"') and '"event_type"' in (msg or "")[:400]):
+        return "suricata"                               # 2.55.0 Suricata EVE JSON(pfSense·OPNsense·단독)
     from .network import NET_PEERS, short as _short       # 등록된 Arista·Cisco 커넥터 장비에서 온 로그
     for k in (peer, (host or "").lower(), _short(host or "")):
         if k and k in NET_PEERS:

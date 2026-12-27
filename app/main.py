@@ -161,6 +161,7 @@ async def lifespan(app: FastAPI):
     S.spawn("segtraffic", ENGINE.segtraffic.loop, critical=False)          # 2.21.0 세그먼트 트래픽 5분 합계 이력
     S.spawn("monitors", ENGINE.monitors.loop, critical=False, heartbeat=120)
     S.spawn("fortigate", ENGINE.fortigate.loop, critical=False, heartbeat=10)
+    S.spawn("threatmap", ENGINE.threats.loop, critical=False)               # 2.55.0 분 단위 정리·NSX IDS/IPS 요약 조회
     S.spawn("reports", REPORTER.scheduler, critical=False)
     from .noc import brief_loop, escalation_loop
     S.spawn("noc-escalation", lambda: escalation_loop(ENGINE, CFG), critical=False)
@@ -267,7 +268,7 @@ async def cache_and_security_headers(request: Request, call_next):
 
 
 # 요청 보호(2.2): 본문 크기 상한(업로드 경로 제외)·느린 요청 기록 — 비정상 클라이언트가 메모리·루프를 잠식하지 못하게
-_BIG = ("/api/system/patch", "/api/knowledge/upload", "/api/assessment/import", "/api/ingest", "/api/rag/", "/api/readiness/hcl", "/api/rvtools/upload", "/api/license/upload/")
+_BIG = ("/api/system/patch", "/api/security/geoip", "/api/knowledge/upload", "/api/assessment/import", "/api/ingest", "/api/rag/", "/api/readiness/hcl", "/api/rvtools/upload", "/api/license/upload/")
 _MAX_BODY = int(CFG["server"].get("max_body_mb", 8)) * 2**20
 _SLOW_MS = float(CFG["server"].get("slow_request_ms", 5000))
 REQ_STATS = {"total": 0, "slow": 0, "too_large": 0, "rate_limited": 0, "errors": 0, "last_slow": ""}
@@ -2877,6 +2878,12 @@ app.include_router(build_aiopsx(ENGINE, ENGINE.aiopsx, who, audit))         # 2.
 from .edgesense import EdgeSense  # noqa: E402
 from .api_sensor import build_router as build_sensor  # noqa: E402
 
+from .threatmap import ThreatHub  # noqa: E402
+from .api_threat import build_router as build_threat  # noqa: E402
+
+ENGINE.threats = ThreatHub(ENGINE, CFG.get("threatmap") or {}, DATA_DIR)          # 2.55.0 방화벽·IPS 관제 대시보드
+AUTH.guard.tap = ENGINE.threats.portal                                             # 포털 외부 로그인 실패·차단 → 지도
+app.include_router(build_threat(ENGINE, ENGINE.threats, SETTINGS, who, audit))
 ENGINE.sensors = EdgeSense(ENGINE, CFG.get("sensors") or {}, DATA_DIR)
 app.include_router(build_sensor(ENGINE, ENGINE.sensors, who, audit, client_ip, _server_url))   # 2.50.0 현장 센서(안드로이드 폰)
 from .api_license import build_router as build_license  # noqa: E402

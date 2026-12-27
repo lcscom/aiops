@@ -82,6 +82,11 @@ VCF AIops 는 [Apache License 2.0](LICENSE) 으로 배포되며, 아래 오픈�
 |---|---|---|
 | Broadcom Compatibility Guide CPU Series 목록(ESXi 9.1, 2026-07-22 내보내기) — [vmware/vcf-readiness](https://github.com/vmware/vcf-readiness) `hcl/CPU Series_07-22-2026.csv` 에서 CPUID·시리즈 이름만 JSON 으로 변환(2.14.0 하드웨어 준비도) | CA, Inc. Software License Agreement(CA 제품과 함께 사용하는 조건으로 사용·복제·수정·배포 허용, 저작권 고지 포함) | `app/assets/bcg_cpu_series.json`(원문 `app/assets/LICENSE-vcf-readiness.txt`) |
 
+| 세계 지도 경계 — [world-atlas](https://github.com/topojson/world-atlas) 2.0.2 `countries-110m.json`·`countries-50m.json`(Copyright 2013-2019 Michael Bostock), 원자료 [Natural Earth](https://www.naturalearthdata.com) 1:110m·1:50m Admin 0 (퍼블릭 도메인) — SVG 경로·나라 중심점으로 변환(2.55.0 방화벽 지도, `scripts/dev/build-worldmap.py`) | ISC(world-atlas) · Public Domain(Natural Earth) | `app/static/worldmap.js`(원문 `app/assets/LICENSE-world-atlas.txt`) |
+| 나라 코드·이름 — [i18n-iso-countries](https://github.com/michaelwittig/node-i18n-iso-countries) 7.14.0 `codes.json`·`langs/ko.json`·`langs/en.json`(Copyright (c) 2016 widdix GmbH) | MIT | `app/static/worldmap.js`, `app/assets/countries.json`(원문 `app/assets/LICENSE-i18n-iso-countries.txt`) |
+
+IP → 국가 판정 DB(.mmdb)는 배포물에 포함하지 않습니다. 사용자가 DB-IP 'IP to Country Lite'(CC BY 4.0 — 사용 시 화면에 'IP 위치: DB-IP' 출처 표기) 또는 MaxMind GeoLite2 Country(GeoLite2 EULA)를 직접 받아 올리며, 판독기(`app/geoip.py`)는 [MaxMind DB 형식 명세](https://maxmind.github.io/MaxMind-DB/)를 보고 새로 작성했습니다.
+
 하드웨어 준비도(`app/readiness/`)는 vcf-readiness 를 설계 참고로만 삼아 새로 작성했으며 그 코드를 복사하지 않았습니다.
 
 라이선스 관리(`app/license/`, `app/static/license.js`, 2.16.0)는 [postout7979/VCF-Lic-MGMT](https://github.com/postout7979/VCF-Lic-MGMT)(MIT License, Copyright (c) 2026 postout7979)의 기능·데이터 형식(공급자·CSP 엑셀 열 이름, CSP 'Quantity' 분해, vCenter costUnit 구분, VCF Operations 사용량 보고서 해석)을 참고해 이 제품 구조에 맞게 새로 작성했습니다. MIT 고지 원문: `app/assets/LICENSE-VCF-Lic-MGMT.txt`.
@@ -131,4 +136,4 @@ OVA 에는 Ubuntu 24.04 LTS 패키지 262개(소스 패키지 176개)가 들어 
 
 ## 5. 상표
 
-VMware, VMware Cloud Foundation, vSphere, vCenter, ESXi, vSAN, NSX, Avi, VKS 는 Broadcom Inc. 또는 그 계열사의 상표입니다. Cisco UCS 는 Cisco Systems, Inc., FortiGate 는 Fortinet, Inc., HPE iLO 는 Hewlett Packard Enterprise, iDRAC 은 Dell Inc., ServiceNow 는 ServiceNow, Inc., Ubuntu 는 Canonical Ltd., Claude 는 Anthropic PBC, Gemini 는 Google LLC 의 상표입니다. 이 프로젝트는 이들 회사의 공식 제품이 아니며 보증·지원을 받지 않습니다.
+VMware, VMware Cloud Foundation, vSphere, vCenter, ESXi, vSAN, NSX, Avi, VKS 는 Broadcom Inc. 또는 그 계열사의 상표입니다. Cisco UCS 는 Cisco Systems, Inc., FortiGate 는 Fortinet, Inc., HPE iLO 는 Hewlett Packard Enterprise, iDRAC 은 Dell Inc., ServiceNow 는 ServiceNow, Inc., Ubuntu 는 Canonical Ltd., Claude 는 Anthropic PBC, Gemini 는 Google LLC 의 상표이고, pfSense·OPNsense·Suricata·MaxMind·GeoLite2·DB-IP 는 각 소유자의 상표입니다. 이 프로젝트는 이들 회사의 공식 제품이 아니며 보증·지원을 받지 않습니다.

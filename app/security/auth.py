@@ -84,6 +84,7 @@ ROUTE_RULES: list[tuple[str, str, str]] = [
     ("GET", r"^/api/system/version$", "view"), ("*", r"^/api/system/", "system"),
     ("GET", r"^/api/monitors", "view"), ("POST", r"^/api/monitors/preview$", "operate"), ("*", r"^/api/monitors", "operate"),
     ("GET", r"^/api/security/", "view"), ("PUT", r"^/api/security/fortigate/config$", "settings"),
+    ("PUT", r"^/api/security/dashboard/config$", "settings"), ("POST", r"^/api/security/geoip$", "settings"), ("DELETE", r"^/api/security/geoip$", "settings"),
     ("GET", r"^/api/ai(/|$)", "view"), ("POST", r"^/api/ai/providers/test$", "settings"), ("POST", r"^/api/ai/", "operate"),
     ("GET", r"^/api/vm/", "view"),
     ("GET", r"^/api/billing/", "view"), ("POST", r"^/api/billing/sample$", "operate"), ("*", r"^/api/billing/", "settings"),
@@ -335,6 +336,7 @@ class AuthManager:
         ext = bool(edge.get("external")) and self.guard.pair_mode      # 2.49.0 인터넷 쪽 실패는 계정+IP 단위
         gip = (edge.get("ip") or ip) if edge.get("external") else ip    # 보호 판단용 출발지(루프백이면 CF-Connecting-IP)
         if self.guard.ip_blocked(gip):
+            self.guard.tap("blocked", gip, edge.get("country", ""))
             self._blk_n += 1
             if self._blk_n % 20 == 1:
                 await self.audit.log("auth.login", user=uname or "-", ip=ip, result="ip_blocked", detail={"count": self._blk_n})
@@ -367,6 +369,8 @@ class AuthManager:
                           else "아이디 또는 비밀번호가 올바르지 않습니다.")
         else:
             await asyncio.to_thread(verify_password, password or "", _dummy_hash())   # 없는 계정도 같은 계산 비용
+        if not ok and edge.get("external"):
+            self.guard.tap("fail", gip, edge.get("country", ""))     # 2.55.0 관제 대시보드 지도(외부 실패)
         if not ok and ext:
             lock = int(self.cfg.get("lockout_threshold", 5))
             g = self.guard.external_fail(uname, gip, lock, float(self.cfg.get("lockout_minutes", 30)))
@@ -412,6 +416,8 @@ class AuthManager:
             raise HTTPException(401, reason)
         self._ghost.pop(uname, None)
         self.guard.success(uname, gip)
+        if edge.get("external"):
+            self.guard.tap("ok", gip, edge.get("country", ""))
         if u and u["disabled"]:                   # 비활성 안내는 비밀번호가 맞을 때만(계정 상태 노출 방지)
             await self.audit.log("auth.login", user=uname, ip=ip, result="disabled")
             raise HTTPException(403, "비활성화된 계정입니다. 관리자에게 문의하세요.")

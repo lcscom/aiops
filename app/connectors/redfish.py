@@ -90,6 +90,8 @@ class RedfishConnector(Connector):
         self.firmware_interval = float(cfg.get("firmware_interval", 21600))
         self._last_fw = 0.0
         self.nonjson: dict[str, int] = {}
+        self.temps: list[dict[str, Any]] = []
+        self.temps_ts = 0.0
 
     # ---------------------------------------------------------------- HTTP(호환 단계별)
     @property
@@ -440,6 +442,7 @@ class RedfishConnector(Connector):
                         if d:
                             nm = d.get("Name") or d.get("Id") or dref.get("@odata.id", "").rsplit("/", 1)[-1]
                             comps[f"drive:{nm}"] = (_health(d.get("Status")), f"드라이브 {nm} {d.get('MediaType', '')} {d.get('CapacityBytes', 0) // 10**9 if d.get('CapacityBytes') else ''}GB".strip())
+        temps: list[dict[str, Any]] = []                 # 2.55.0 온도 판독값(관제 대시보드 '서버 온도')
         for c in self.chassis:
             th = await self._get(f"{c}/Thermal")
             for f in th.get("Fans", []) or []:
@@ -452,6 +455,8 @@ class RedfishConnector(Connector):
                 if (t.get("Status") or {}).get("State") in ("Absent", "Disabled"):
                     continue
                 rd = t.get("ReadingCelsius")
+                if isinstance(rd, (int, float)) and len(temps) < 64:
+                    temps.append({"name": str(nm), "c": float(rd), "warn": t.get("UpperThresholdNonCritical"), "crit": t.get("UpperThresholdCritical")})
                 comps[f"temp:{nm}"] = (_health(t.get("Status")), f"온도 {nm}{f' {rd}°C' if rd is not None else ''}")
             pw = await self._get(f"{c}/Power")
             for p in pw.get("PowerSupplies", []) or []:
@@ -468,6 +473,8 @@ class RedfishConnector(Connector):
                 for p in (await self._members(f"{c}/PowerSubsystem/PowerSupplies"))[:16]:
                     pj = await self._get(p)
                     comps[f"psu:{pj.get('Name') or p.rsplit('/', 1)[-1]}"] = (_health(pj.get("Status")), f"전원 공급 장치 {pj.get('Name', '')}")
+        if temps:
+            self.temps, self.temps_ts = temps, time.time()
         for m in self.managers[:1]:
             mj = await self._get(m)
             info["bmc_fw"] = mj.get("FirmwareVersion", "")

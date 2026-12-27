@@ -2,6 +2,23 @@
 
 버전별 주요 변경 사항입니다(최신 순). 설치·운영 상세는 [docs/GUIDE.md](docs/GUIDE.md).
 
+## 2.55.0 — 방화벽·IPS 관제 대시보드(세계 지도·Suricata·pfSense/OPNsense·NSX IDS/IPS)
+
+| 항목 | 내용 |
+| --- | --- |
+| 화면 | 보안 › 보안(방화벽) 에 '관제 대시보드' 탭(기본) — CPU·Thermal Sensors / IPS 상태 / Traffic Graph / Firewall Map / Suricata IPS Blocks(엔진 통계·TCP 상세·서명 경보·방화벽 상태). 기존 FortiGate 화면은 'FortiGate 상세' 탭 |
+| Suricata EVE | syslog 로 오는 EVE JSON 자동 인식(앱 `suricata` 또는 본문). alert(allowed/blocked)·drop·flow·stats 집계. stats 의 `detect.engines`(rules_loaded·rules_failed·last_reload)·`ips`(accepted·blocked·rejected·drop_reason)·`tcp.*`·`capture.*` 로 엔진 통계·차단 사유(서명 직접 차단·차단 연결 후속·TCP 스트림 오류·기타)·직전 5분 변화, 엔진 재시작 감지. 경보는 (센서·SID·원격 IP)당 10분 1건만 저장, 막지 못한 고·중위험만 이상징후 후보 |
+| pf filterlog | pfSense/OPNsense filterlog CSV(IPv4·IPv6) 분당 집계(개별 저장 안 함), 차단 상위 포트, 1분 50포트 이상 차단 출발지 '포트 스캔 의심' |
+| NSX IDS/IPS | NSX 커넥터로 2분마다 ids-summary(조회용 POST) — 서명·위험도·CVE·영향 VM, 늘어난 건수만 지도·서명 목록에 반영(첫 조회는 기준선) |
+| 지도 | 나라 → 본사 곡선(차단·탐지(통과)·허용), 출발지 점, 휠 확대·끌기·PNG 저장, 보안 순위(나라·IP 상위), 임계 미만·국가 미확인·내부 수. FortiGate 차단 출발지·IPS(srccountry 이름 → 코드)와 포털 외부 로그인 실패·차단·성공(Cloudflare 국가)도 합침. 지도 데이터 Natural Earth(퍼블릭 도메인) via world-atlas(ISC), 나라 이름 i18n-iso-countries(MIT) |
+| IP → 나라 | MaxMind DB(.mmdb) 판독기 새로 작성(레코드 24·28·32비트, IPv4·IPv6, 포인터) — 사용자가 DB-IP Lite 또는 GeoLite2 Country 를 올림(배포물 미포함, 외부 조회 없음). 공식 maxminddb 판독기와 결과 일치 시험 |
+| 감시 SID | 반드시 차단돼야 하는 SID 목록 — 통과 발생·규칙 없음/꺼짐·동작 alert 를 '통과·누락/확인'으로 표시 |
+| 커넥터 | `opnsense`(공식 API: CPU 종류·사용률·온도·메모리·pf 상태·인터페이스 bps·IPS 서비스·감시 SID 규칙), `pfsense-api`(pfSense-pkg-RESTAPI v2: 시스템·인터페이스) — GET 만, CPU·온도·상태 테이블 임계 경고 |
+| Redfish | 온도 판독값(ReadingCelsius·임계) 보관 → '서버(Redfish) 최고 온도' |
+| 데모 | demo.enabled 면 합성 값으로 대시보드 채움(실제 IP 와 섞이지 않게 'US-…' 표식) |
+| 권한 | 조회 view, 설정·.mmdb 올리기/지우기 settings, 감사로그 `threatmap.config`·`threatmap.geoip` |
+| 확인하지 못한 것 | 실제 pfSense·OPNsense·Suricata·NSX 장비와 연결해 보지 않음 — 형식은 공식 문서·공개 예제(Netgate filterlog, Suricata eve stats, OPNsense API, pfrest v2 모델, NSX 4.2 API)로 맞추고 합성 값으로 시험. OPNsense `get_rule_info` 응답 형식은 문서에 필드가 없어 일반 형식(enabled·action)을 가정. 안드로이드 앱(운영자·센서)은 바뀐 것이 없어 2.54.0 그대로 |
+
 ## 2.54.0 — 현장 센서: 평소와 다름(학습 기준선)·보정 도우미·작업 모드·여러 대 한 번에·주간 환경 요약
 
 | 항목 | 내용 |

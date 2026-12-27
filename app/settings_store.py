@@ -15,7 +15,7 @@ from typing import Any
 
 from .security.secrets import SECRET_FIELDS, decrypt_tree, encrypt_tree, mask_tree
 
-MANAGED_KEYS = ("connectors", "alerting", "monitoring", "detection", "incidents", "itsm", "reports", "backup", "actions", "vks_overrides", "fortigate", "llm", "knowledge", "siem", "web_search")
+MANAGED_KEYS = ("connectors", "alerting", "monitoring", "detection", "incidents", "itsm", "reports", "backup", "actions", "vks_overrides", "fortigate", "threatmap", "llm", "knowledge", "siem", "web_search")
 MASK = "********"
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, updated REAL, updated_by TEXT);"
@@ -123,6 +123,29 @@ CONNECTOR_SCHEMA: dict[str, dict] = {
         {"f": "cpu_warn", "t": "number", "label": "CPU 경고 임계(%)", "default": 90},
         {"f": "mem_warn", "t": "number", "label": "메모리 경고 임계(%)", "default": 90},
         {"f": "interval", "t": "number", "label": "폴링 주기(초)", "default": 60},
+        {"f": "verify_tls", "t": "bool", "label": "TLS 인증서 검증"},
+        {"f": "enabled", "t": "bool", "label": "사용", "default": True}]},
+    "opnsense": {"label": "OPNsense (REST — CPU·온도·상태 테이블·트래픽·IPS 규칙, 로그는 syslog)", "fields": [
+        {"f": "name", "t": "text", "label": "이름", "req": True},
+        {"f": "host", "t": "text", "label": "관리 주소(FQDN/IP[:포트])", "req": True},
+        {"f": "api_key", "t": "text", "label": "API 키", "req": True, "hint": "System › Access › Users › API keys — 읽기 권한만 준 전용 사용자"},
+        {"f": "api_secret", "t": "password", "label": "API 시크릿", "req": True},
+        {"f": "wan", "t": "text", "label": "트래픽 그래프 인터페이스(예: wan, 비우면 자동)"},
+        {"f": "watch_sids", "t": "list", "label": "감시 SID(규칙 켜짐·drop 확인)"},
+        {"f": "cpu_warn", "t": "number", "label": "CPU 경고 임계(%)", "default": 90},
+        {"f": "temp_warn", "t": "number", "label": "온도 경고 임계(°C)", "default": 85},
+        {"f": "states_warn", "t": "number", "label": "상태 테이블 경고(%)", "default": 90},
+        {"f": "interval", "t": "number", "label": "폴링 주기(초)", "default": 30},
+        {"f": "verify_tls", "t": "bool", "label": "TLS 인증서 검증"},
+        {"f": "enabled", "t": "bool", "label": "사용", "default": True}]},
+    "pfsense-api": {"label": "pfSense (REST API 패키지 v2 — CPU·온도·트래픽, 로그는 syslog)", "fields": [
+        {"f": "name", "t": "text", "label": "이름", "req": True},
+        {"f": "host", "t": "text", "label": "관리 주소(FQDN/IP[:포트])", "req": True},
+        {"f": "api_key", "t": "password", "label": "REST API 키(X-API-Key)", "req": True, "hint": "pfSense-pkg-RESTAPI(비공식) v2 · 읽기 권한만 준 사용자의 키"},
+        {"f": "wan", "t": "text", "label": "트래픽 그래프 인터페이스(예: wan, 비우면 자동)"},
+        {"f": "cpu_warn", "t": "number", "label": "CPU 경고 임계(%)", "default": 90},
+        {"f": "temp_warn", "t": "number", "label": "온도 경고 임계(°C)", "default": 85},
+        {"f": "interval", "t": "number", "label": "폴링 주기(초)", "default": 30},
         {"f": "verify_tls", "t": "bool", "label": "TLS 인증서 검증"},
         {"f": "enabled", "t": "bool", "label": "사용", "default": True}]},
     "vks": {"label": "VKS — Supervisor / 워크로드 클러스터(Kubernetes API)", "fields": [

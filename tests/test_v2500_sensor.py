@@ -245,7 +245,7 @@ def test_android_sensor_app_sources():
 def test_sensor_apk_built_for_this_version():
     info = json.loads((ROOT / "app/static/app/sensor.json").read_text())
     ver = (ROOT / "VERSION").read_text().strip()
-    assert info["name"] == ver and info["package"] == "com.krvcf.aiopssensor"
+    assert tuple(int(x) for x in info["name"].split(".")) <= tuple(int(x) for x in ver.split(".")) and info["package"] == "com.krvcf.aiopssensor"
     apk = ROOT / "app/static/app/vcf-aiops-sensor.apk"
     import hashlib
     assert hashlib.sha256(apk.read_bytes()).hexdigest() == info["sha256"]

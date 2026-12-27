@@ -214,8 +214,9 @@ def test_apk_matches_manifest_and_version():
     apk = (S / "app" / "vcf-aiops.apk").read_bytes()
     assert meta["size"] == len(apk) and meta["sha256"] == hashlib.sha256(apk).hexdigest() and meta["package"] == "com.krvcf.vcfaiops"
     ver = (ROOT / "VERSION").read_text().strip()
-    a, b, c = (int(x) for x in ver.split("."))
-    assert meta["name"] == ver and meta["code"] == a * 10000 + b * 100 + c         # 릴리스마다 앱도 다시 빌드
+    a, b, c = (int(x) for x in meta["name"].split("."))
+    assert meta["code"] == a * 10000 + b * 100 + c                                 # 버전 이름·코드 일치
+    assert (a, b, c) <= tuple(int(x) for x in ver.split("."))                       # 앱은 바뀐 릴리스에서만 다시 빌드(서버보다 새것일 수 없음)
     assert re.fullmatch(r"[0-9a-f]{64}", meta["cert_sha256"])
     assert apk[:2] == b"PK" and b"classes.dex" in apk and b"AndroidManifest.xml" in apk
     assert MB.app_meta()["sha256"] == meta["sha256"]

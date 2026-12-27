@@ -70,6 +70,7 @@ class LoginGuard:
         self.ip_users: dict[str, dict[str, float]] = {}     # ip → {user: 마지막 실패 시각}
         self.blocked: dict[str, dict] = {}                  # ip → {until, users, since}
         self.events: list[dict] = []                        # 최근 보호 동작(화면용, 최대 200)
+        self.tap: Callable[[str, str, str], None] = lambda kind, ip, country: None   # 2.55.0 관제 대시보드(fail|blocked|ok)
 
     # ------------------------------------------------------------------ 공통
     @property
