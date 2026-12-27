@@ -2031,3 +2031,8 @@ i.sw.rules,.tm-pbar.rules i{background:#c0472a}i.sw.flow_drop,.tm-pbar.flow_drop
 .tm-items{font-size:12px;margin-top:6px}.tm-items summary{cursor:pointer}.tm-cli{user-select:all;padding:10px;border:1px solid var(--line,#dcdcdc);border-radius:4px;white-space:pre-wrap}
 .tm-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 @media (max-width:900px){.tm-nsx{grid-template-columns:1fr}.tm-nets{max-height:160px}.tm-two{grid-template-columns:1fr}}
+/* 2.60.0 NSX 포트 상세 */
+.tm-donuts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0}@media (max-width:900px){.tm-donuts{grid-template-columns:1fr 1fr}}
+.tm-donut{text-align:center;font-size:12px}.tm-donut svg{width:120px;display:block;margin:4px auto}.tm-donut circle{fill:none;stroke-width:9}.tm-donut .bg{stroke:rgba(127,127,127,.2)}.tm-donut circle.uni{stroke:#4a90b8}.tm-donut circle.mc{stroke:#c27b00}
+.tm-donut text{font-size:13px;fill:currentColor}.tm-donut table{width:100%;text-align:left}.tm-donut td:last-child{text-align:right;white-space:nowrap}.tm-donut i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}.tm-donut i.uni{background:#4a90b8}.tm-donut i.mc{background:#c27b00}
+.tm-pt{display:block;opacity:.75}.tm-own{display:inline-block;padding:1px 7px;border-radius:9px;font-size:11px;border:1px solid #8a94a0;white-space:nowrap}.tm-own.cdn{border-color:#d9730d;color:#b85c00}.tm-own.cloud{border-color:#2f77b5;color:#2f77b5}.tm-own.isp{border-color:#3d8b40;color:#3d8b40}.tm-own.dns{border-color:#7b4fb5;color:#7b4fb5}

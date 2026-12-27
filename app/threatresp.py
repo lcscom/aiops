@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS threat_block(ip TEXT PRIMARY KEY, added REAL, expires
 FEED_DEFAULTS: dict[str, Any] = {"enabled": False, "mode": "approved", "hours": 24, "min": 100, "allow_from": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],
                                  "limit": 5000, "token_hash": ""}
 VERDICT = {"compromised": "침해 확인", "benign": "오탐·정상 통신", "handled": "조치 완료"}
-SKIP = {"invalid": "IP 형식 아님", "internal": "내부·예약 대역", "allow": "허용 목록", "portal": "포털 로그인 성공 IP"}
+SKIP = {"shared": "CDN·공용 DNS·Cloudflare Tunnel(막으면 다른 서비스도 끊김)", "invalid": "IP 형식 아님", "internal": "내부·예약 대역", "allow": "허용 목록", "portal": "포털 로그인 성공 IP"}
 
 
 def _hash(t: str) -> str:
@@ -186,7 +186,7 @@ class ThreatResponse:
         return {r["ip"] for r in await self.store.q("SELECT ip FROM threat_trust")} | set(self.hub.hist.p_trust)
 
     def _why(self, ip: str, trust: set[str]) -> str:
-        return "invalid" if not valid_ip(ip) else "internal" if internal(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else ""
+        return "invalid" if not valid_ip(ip) else "internal" if internal(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else "shared" if self.hub.owner.shared(ip) else ""
 
     async def block(self, ips: list[str], days: int, note: str, by: str) -> dict[str, Any]:
         trust, now, ok, skipped = await self._trust(), time.time(), [], {}
@@ -215,7 +215,7 @@ class ThreatResponse:
         now = time.time()
         rows = await self.store.q("SELECT b.* FROM threat_block b WHERE expires=0 OR expires>? ORDER BY added DESC LIMIT 2000", (now,))
         trust = await self._trust()
-        return [{**r, "cc": self.hub.geo.country(r["ip"]), "held": SKIP.get(self._why(r["ip"], trust), "")} for r in rows]
+        return [{**r, "cc": self.hub.geo.country(r["ip"]), "own": self.hub.owner.label(r["ip"]), "held": SKIP.get(self._why(r["ip"], trust), "")} for r in rows]
 
     # ---------------------------------------------------------------- 피드
     def new_token(self) -> str:
@@ -233,7 +233,7 @@ class ThreatResponse:
         out = [r["ip"] for r in await self.blocks() if not r["held"]]
         if self.feed["mode"] == "auto":
             b = await self.hub.hist.blocklist(self.feed["hours"], self.feed["min"], self.feed["limit"])
-            out += [r["ip"] for r in b["items"] if not r["allow"]]       # 정상 통신도 있는 IP 는 자동으로 막지 않음
+            out += [r["ip"] for r in b["items"] if not r["allow"] and not self.hub.owner.shared(r["ip"])]       # 정상 통신도 있는 IP 는 자동으로 막지 않음
         return list(dict.fromkeys(out))[:self.feed["limit"]]
 
     async def feed_text(self, puller: str) -> str:

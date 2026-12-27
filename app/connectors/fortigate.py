@@ -25,6 +25,12 @@ from ..models import LogEvent
 from .base import Connector
 
 
+def port_name(k: str) -> str:
+    from ..ipowner import PORTS
+    k = {"6/": "tcp/", "17/": "udp/"}.get(k[:k.find("/") + 1], k[:k.find("/") + 1].lower()) + k[k.find("/") + 1:]
+    return f"{PORTS[k]} · {k}" if k in PORTS else k
+
+
 def _cur(v: Any) -> float | None:
     if isinstance(v, list) and v:
         v = v[0]
@@ -174,6 +180,7 @@ class FortiGateConnector(Connector):
         cc, app, dst, src, pol, seen = Counter(), Counter(), Counter(), Counter(), Counter(), set()
         g = lambda x, *ks: next((x[k] for k in ks if x.get(k) not in (None, "")), "")   # noqa: E731
         fresh = []
+        rem_b: dict[str, list] = {}                     # 외부 IP → [세션, 바이트, {내부 IP: 바이트}, {포트: 세션}]
         by: dict[str, dict] = {}                        # 내부 IP → 외부로 나간 세션(국가·앱) — NSX VM 표와 연결
         for x in rows:
             if not isinstance(x, dict):
@@ -186,26 +193,32 @@ class FortiGateConnector(Connector):
             key = (s, g(x, "sport", "srcport"), d, g(x, "dport", "dstport"), g(x, "proto"))
             seen.add(key)
             a = x.get("apps")
-            name = (a[0].get("name") if isinstance(a, list) and a and isinstance(a[0], dict) else "") or x.get("app") or f"{g(x, 'dport', 'dstport')}/{g(x, 'proto')}"
+            name = (a[0].get("name") if isinstance(a, list) and a and isinstance(a[0], dict) else "") or x.get("app") or port_name(f"{g(x, 'proto')}/{g(x, 'dport', 'dstport')}")
             app[str(name)] += 1
             src[s] += b
             dst[d] += b
             pol[str(g(x, "policyid"))] += 1
             if rem == d and internal(s):
-                y = by.setdefault(s, {"n": 0, "bytes": 0.0, "cc": Counter(), "app": Counter()})
+                y = by.setdefault(s, {"n": 0, "bytes": 0.0, "cc": Counter(), "app": Counter(), "rem": Counter()})
+                y["rem"][d] += 1
                 y["n"] += 1
                 y["bytes"] += b
                 y["cc"][str(x.get("country") or "")] += 1
                 y["app"][str(name)] += 1
             if rem:
+                z = rem_b.setdefault(rem, [0, 0.0, Counter(), Counter()])
+                z[0] += 1
+                z[1] += b
+                z[2][d if rem == s else s] += b
+                z[3][f"{g(x, 'proto')}/{g(x, 'dport', 'dstport')}"] += 1
                 cc[(rem, str(x.get("country") or ""))] += 1
                 if self._sess_prev is None or key not in self._sess_prev:
                     fresh.append((rem, str(x.get("country") or ""), rem == s))
         self._sess_prev = seen
         self.flows.extend(fresh)
-        self.fw["sessions"] = {"sampled": len(rows), "total": smy.get("session_count") or smy.get("matched_count") or self.status.get("session"), "setup_rate": smy.get("setup_rate"),
+        self.fw["sessions"] = {"rem": rem_b, "sampled": len(rows), "total": smy.get("session_count") or smy.get("matched_count") or self.status.get("session"), "setup_rate": smy.get("setup_rate"),
                                "remotes": [[ip, c, n] for (ip, c), n in cc.most_common(40)], "apps": app.most_common(12), "top_src": src.most_common(10), "top_dst": dst.most_common(10),
-                               "by_src": {k: {"n": v["n"], "bytes": v["bytes"], "cc": v["cc"].most_common(3), "app": v["app"].most_common(3)} for k, v in by.items()}}
+                               "by_src": {k: {"n": v["n"], "bytes": v["bytes"], "cc": v["cc"].most_common(3), "app": v["app"].most_common(3), "rem": v["rem"].most_common(20)} for k, v in by.items()}}
 
     async def _logs(self) -> list[LogEvent]:
         out: list[LogEvent] = []
@@ -386,7 +399,7 @@ class FortiGateConnector(Connector):
         return {"name": s.get("hostname") or self.name, "connector": self.name, "model": f"{s.get('model', '')} {s.get('model_number', '')}".strip(), "version": s.get("version", ""), "serial": s.get("serial", ""), "ts": w.get("ts"),
                 "sslvpn": s.get("sslvpn_sessions"), "session": s.get("session"), "setuprate": s.get("setuprate"), "disk": s.get("disk"), "cores": w.get("cores") or [], "wan": w.get("wan", ""),
                 "ifaces": [{k: x[k] for k in ("name", "alias", "link", "speed", "ip", "errors", "in", "out")} for x in ifs[:40]], "policies": pol[:60], "npolicies": len(w.get("policy_cfg") or pol),
-                "sessions": {k: v for k, v in (w.get("sessions") or {}).items() if k != "by_src"}, "license": w.get("license") or {}, "banned": w.get("banned") or [], "ipsec": w.get("ipsec") or [], "sdwan": w.get("sdwan") or [],
+                "sessions": {k: v for k, v in (w.get("sessions") or {}).items() if k not in ("by_src", "rem")}, "license": w.get("license") or {}, "banned": w.get("banned") or [], "ipsec": w.get("ipsec") or [], "sdwan": w.get("sdwan") or [],
                 "sensor_alarms": w.get("sensor_alarms") or [], "advice": w.get("advice") or [], "items": [{"key": k, **v} for k, v in self.items.items() if not k.startswith("hist:")], "log_dev": self._log_dev}
 
     async def poll(self) -> list[LogEvent]:

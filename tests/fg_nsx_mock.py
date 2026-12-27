@@ -1,7 +1,8 @@
 """2.59.0 시험용 FortiGate·NSX 응답(모두 합성 값) — 필드 모양은 공개 exporter 표본·Broadcom API 문서 기준"""
 import json,time,random,http.server,threading
 from urllib.parse import urlparse,parse_qs,unquote
-T0=time.time(); R=random.Random(3)
+NEED_EP=True; T0=time.time(); R=random.Random(3)
+DST=["198.41.192.37","198.41.200.33","8.8.8.8","20.85.130.105","13.124.1.1","211.108.117.211","142.250.206.1","106.10.236.40"]; DC=["United States"]*4+["Korea, Republic of"]*2+["United States","Singapore"]
 def ns(t): return int(t*1e9)
 def log(i,**k):
     t=time.time()-i*20; return {"date":time.strftime("%Y-%m-%d",time.localtime(t)),"time":time.strftime("%H:%M:%S",time.localtime(t)),"eventtime":ns(t),"tz":"+0900","vd":"root","devid":"FGT61F","sessionid":90000+i,**k}
@@ -24,7 +25,7 @@ def fg(p,q):
      "/monitor/license/status":{"ips":{"type":"downloaded_fds_object","status":"licensed","version":"29.00981","last_update":1798300000,"expires":1830000000},"antivirus":{"status":"licensed","version":"92.1","last_update":1798300000}},
      "/monitor/user/banned":[{"ip_address":"45.77.10.4","source":"ips","expires":1798390000}],"/monitor/vpn/ssl":[{"user_name":"a"}],
      "/monitor/vpn/ipsec":[{"name":"to-dr","rgwy":"198.51.100.2","proxyid":[{"status":"up"}],"incoming_bytes":14298240,"outgoing_bytes":9},{"name":"to-old","rgwy":"198.51.100.9","proxyid":[{"status":"down"}],"incoming_bytes":0,"outgoing_bytes":0}],
-     "/monitor/firewall/session":{"summary":{"session_count":1820,"setup_rate":23},"details":[{"proto":"tcp","saddr":f"10.10.135.{20+i%12}","sport":50000+i,"daddr":EXT[i%8],"dport":443,"country":CN[i%8],"sentbyte":1000*i,"rcvdbyte":9000*i,"policyid":1,"apps":[{"name":["HTTPS","Microsoft.365","YouTube","DNS"][i%4]}]} for i in range(200)]}}
+     "/monitor/firewall/session":{"summary":{"session_count":1820,"setup_rate":23},"details":[{"proto":"udp" if i%8<3 else "tcp","saddr":f"10.10.135.{20+i%12}","sport":50000+i,"daddr":DST[i%8],"dport":[7844,7844,53,443][i%8] if i%8<4 else 443,"country":DC[i%8],"sentbyte":1000*i,"rcvdbyte":9000*i,"policyid":1} for i in range(200)]}}
     if p.startswith("/log/disk/"):
         k=p[10:]; return ok({"traffic/forward":D,"ips":I}.get(k,[]))
     if p=="/monitor/virtual-wan/health-check": return 403
@@ -38,8 +39,9 @@ def nsx(p,q):
     if p=="/policy/api/v1/search/query":
         return L({"SegmentPort":SP,"VpcSubnetPort":VP,"Segment":[seg("seg-test","10.10.135.1/24"),seg("seg-avi-data","10.10.136.1/24")],"VpcSubnet":[{"id":"app","display_name":"app","path":"/orgs/default/projects/shop/vpcs/shop-vpc/subnets/app","ip_addresses":["172.30.1.0/24"]}]}.get(q["query"][0].split(":")[1],[]))
     if p.endswith("/statistics"):
+        if NEED_EP and "enforcement_point_path" not in q: return 400
         i=int(unquote(p).split("/")[-2][-8:]); t=time.time()-T0+50; f=1+(i%6)**3
-        return {"rx_bytes":{"total":int(t*9e4*f),"dropped":0},"tx_bytes":{"total":int(t*3e4*f)},"rx_packets":{"total":int(t*90*f),"dropped":0},"tx_packets":{"total":int(t*40*f),"dropped":0},"dropped_by_firewall_packets":{"ipv4":i*3}}
+        return {"rx_bytes":{"total":int(t*9e4*f),"dropped":0},"tx_bytes":{"total":int(t*3e4*f),"multicast_broadcast":int(t*900)},"rx_packets":{"total":int(t*90*f),"dropped":0},"tx_packets":{"total":int(t*40*f),"dropped":0},"dropped_by_firewall_packets":{"ipv4":i*3},"dropped_by_security_packets":{"bpdu_filter_dropped":0,"dhcp_client_dropped_ipv4":2,"dhcp_server_dropped_ipv4":0,"spoof_guard_dropped":[{"packet_type":"IPV4","counter":4},{"packet_type":"ARP","counter":0}]},"last_update_timestamp":int(time.time()*1000)}
     if p=="/api/v1/fabric/vifs": return L([{"lport_attachment_id":x["attachment"]["id"],"owner_vm_id":n,"device_key":"4000","mac_address":"00:50:56:00:00:%02x"%i,"device_name":"Network adapter 1","ip_address_info":[{"ip_addresses":[("172.30.1." if (n,i) in VPC else "10.10.135.")+str(i)]}]} for x,(n,i) in zip(SP+VP,VMS+VPC)])
     if p=="/api/v1/fabric/virtual-machines": return L([{"external_id":n,"display_name":n} for n,_ in VMS+VPC])
     return L([])

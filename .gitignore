@@ -21,6 +21,7 @@ docs/out/
 *.tgz.sha256
 *.mmdb
 !app/assets/geoip-country.mmdb
+!app/assets/geoip-asn.mmdb
 
 # 파이썬·도구
 __pycache__/

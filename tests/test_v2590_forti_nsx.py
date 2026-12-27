@@ -59,7 +59,7 @@ def test_fortigate_fills_dashboard_on_first_poll(tmp_path):
     assert "기본 차단 로그" in t and "심각도 필터" in t and "허용 정책 1개 / 2개" in t
     assert [i for i in x["items"] if i["key"] == "sdwan"][0]["why"].startswith("권한 없음")
     m = d["map"]["totals"]
-    assert m["block"] == 61 and m["alert"] == 1 and m["allow"] == 200
+    assert m["block"] == 61 and m["alert"] == 1 and m["allow"] == 200 and d["map"]["ips"][0]["own"] is not None
     assert {s["src"] for s in d["signatures"]} == {"fortigate"}
     assert not any("스캔" in x.message for x in e.events)
     assert h.snapshot(1440)["map"]["totals"]["block"] == 61
@@ -162,3 +162,56 @@ def test_nsx_list_fallback_without_search():
     asyncio.run(c.ports.collect())
     v = c.ports.view()
     assert v["ports"] == 7 and v["mode"] == "목록 API" and any(n["vpc"] == "쇼핑" for n in v["nets"])
+
+
+def test_nsx_400_finds_working_request_and_reports_reason():
+    """2.60.0 enforcement_point_path 를 요구하는 NSX — 되는 형식을 찾고, 모두 안 되면 NSX 문구를 보여 줌"""
+    c = _nsx()
+    c.ports.variant = {"infra": 1, "vpc": 1}                               # 처음엔 안 되는 형식
+    asyncio.run(c.ports.collect())
+    assert c.ports.variant == {"infra": 0, "vpc": 0} and not c.ports.error
+    c = _nsx()
+    c._http = httpx.AsyncClient(base_url="https://n", transport=httpx.MockTransport(
+        lambda r: httpx.Response(400, json={"error_code": 500087, "error_message": "bad thing"}) if r.url.path.endswith("/statistics") else _tr(M.nsx, "").handler(r)))
+    c.ports.fallback, c.ports.fallback_ts = {"00:50:56:00:00:15": (8e6, 1e6, 10, 5)}, time.time()
+    asyncio.run(c.ports.collect())
+    assert "500087" in c.ports.error and "bad thing" in c.ports.error
+    v = next(x for x in c.ports.view()["vms"] if x["vm"] == "kr-dash")
+    assert v["rx_bps"] == 8e6 and v["src"] == "vcenter"                      # vCenter vNIC 통계로 보충
+
+
+def test_nsx_port_breakdown_matches_screen():
+    from app.connectors.nsxports import breakdown
+    b = breakdown({"tx_packets": {"total": 27730, "multicast_broadcast": 557, "dropped": 9}, "rx_packets": {"total": 21170, "multicast_broadcast": 36, "dropped": 1},
+                   "dropped_by_security_packets": {"spoof_guard_dropped": [{"packet_type": "ARP", "counter": 3}], "bpdu_filter_dropped": 2}})
+    assert b["rx"]["packets"] == {"total": 27730, "mcast": 557, "unicast": 27173, "dropped": 9} and b["tx"]["packets"]["dropped"] == 1
+    assert b["spoofguard"] == {"ARP": 3} and b["bpdu"] == 2 and b["firewall"] == {}
+
+
+def test_owner_labels_and_groups(tmp_path):
+    e, h = _hub(tmp_path)
+    c = _forti()
+    _poll(c)
+    e.connectors = [c]
+    f = h.forti(60)["devices"][0]
+    o = {x["name"]: x for x in f["owners"]}
+    assert {"Cloudflare Tunnel", "Google DNS", "Azure", "AWS", "SK브로드밴드", "Yahoo"} <= set(o)
+    assert o["Cloudflare Tunnel"]["ips"] == 2 and o["Cloudflare Tunnel"]["port"][0][0] == "udp/7844" and o["AWS"]["region"][0][0] == "ap-northeast-2"
+    assert any("Cloudflare Tunnel(QUIC)" in a[0] for a in f["sessions"]["apps"])
+    assert h.owner.get("10.0.0.1") == {} and h.owner.get("bad") == {}
+
+
+def test_shared_infra_is_never_blocked(tmp_path):
+    """Cloudflare Tunnel·공용 DNS·CDN 은 승인·자동·파일 어느 쪽으로도 차단 목록에 넣지 않음"""
+    _, h = _hub(tmp_path)
+
+    async def go():
+        for ip in ("198.41.192.37", "8.8.8.8", "104.16.1.1", "45.77.10.4"):
+            h.record(ip, "block", "fortigate", n=500)
+        r = await h.resp.block(["198.41.200.33", "1.1.1.1", "45.77.10.4"], 0, "", "a")
+        assert r["added"] == ["45.77.10.4"] and len(r["skipped"]) == 2
+        h.resp.feed["mode"] = "auto"
+        assert await h.resp.feed_ips() == ["45.77.10.4"]
+        b = await h.hist.blocklist(24, 1)
+        assert b["skipped"]["shared"] == 3 and b["items"][0]["own"].startswith("Vultr")
+    asyncio.run(go())

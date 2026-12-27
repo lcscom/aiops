@@ -138,6 +138,8 @@ class ThreatHub:
         self.e = engine
         self.cfg: dict[str, Any] = {}
         self.configure(cfg or {})
+        from .ipowner import Owners
+        self.owner = Owners()                                # 2.60.0 외부 IP 의 사업자(클라우드·CDN·통신사)
         self.geo = GeoIP(os.path.join(data_dir, "geoip.mmdb"))
         self.minute = int(time.time() // 60)
         self.hour = int(time.time() // 3600)
@@ -282,6 +284,7 @@ class ThreatHub:
                 if any(getattr(c, "demo", False) for c in getattr(self.e, "connectors", [])):
                     self.demo_tick(now)
                 self._forti_flows(now)
+                await self.nsx_fallback(now)
                 await self.hist.tick(now)
                 if self.cfg["nsx_enabled"] and now - last_nsx >= self.cfg["nsx_interval"]:
                     last_nsx = now
@@ -636,7 +639,7 @@ class ThreatHub:
                 continue
             if tot < mn:
                 below += 1
-            ips.append({"ip": ip, "cc": c, "block": b, "alert": a, "allow": p, "src": sorted(srcs), "last": m.get("last"), "sig": m.get("sig", ""),
+            ips.append({"ip": ip, "cc": c, "own": "", "block": b, "alert": a, "allow": p, "src": sorted(srcs), "last": m.get("last"), "sig": m.get("sig", ""),
                         "dev": m.get("dev", ""), "fg_country": m.get("fg_country", "")})
             if not c:
                 unknown += 1
@@ -651,6 +654,8 @@ class ThreatHub:
             v["drawn"] = int(v["block"] + v["alert"] + v["allow"] >= mn)
         countries = sorted(({**v, "src": sorted(v["src"]), "name": (NAMES.get(v["cc"]) or ["", ""])[0]} for v in cc.values()), key=lambda v: -(v["block"] * 3 + v["alert"] * 3 + v["allow"]))
         ips.sort(key=lambda r: -(r["block"] * 3 + r["alert"] * 3 + r["allow"]))
+        for r in ips[:60]:
+            r["own"] = self.owner.label(r["ip"])
         return {"home": {"lat": self.cfg["home_lat"], "lon": self.cfg["home_lon"], "label": self.cfg["home_label"]}, "minutes": minutes,
                 "countries": countries[:120], "ips": ips[:60],
                 "totals": {"flows": len(ips), "blocked_sources": sum(1 for r in ips if r["block"]), "alert_sources": sum(1 for r in ips if r["alert"]),
@@ -749,6 +754,26 @@ class ThreatHub:
                 if use:
                     self.record(ip, "allow", "fortigate", cc=cc_of_name(country), dev=nm)
 
+    async def nsx_fallback(self, now: float) -> None:
+        """2.60.0 NSX 포트 통계가 안 되는 동안 같은 vNIC(MAC)의 vCenter 실시간 통계를 빌려 줌"""
+        ps = [c.ports for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "nsx" and getattr(c, "ports", None) and c.ports.failed]
+        sg = getattr(self.e, "segtraffic", None)
+        if not ps or not sg or not sg.vcenters() or now - getattr(self, "_fb_at", 0) < 60 or getattr(self, "_fb_busy", False):
+            return
+        self._fb_at, self._fb_busy = now, True
+
+        async def run():
+            try:
+                ov = await sg.overview(300, "all")
+                m = {str(v["mac"]).lower(): (v["rx_bps"], v["tx_bps"], v["rx_pps"], v["tx_pps"]) for v in ov["vnics"] if v.get("mac") and v.get("has_data")}
+                for p in ps:
+                    p.fallback, p.fallback_ts = m, time.time()
+            except Exception as e:  # noqa: BLE001
+                print(f"[nsxports] vCenter 통계 보충 실패: {type(e).__name__}: {e}", flush=True)
+            finally:
+                self._fb_busy = False
+        self._fb_task = asyncio.create_task(run())
+
     def nsxnet(self) -> list[dict[str, Any]]:
         """2.59.0 NSX 포트 통계(세그먼트·VPC 서브넷의 VM 별 트래픽) + 같은 IP 의 FortiGate 외부 통신"""
         ps = [c for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "nsx" and getattr(c, "enabled", True) and getattr(c, "ports", None)]
@@ -766,9 +791,34 @@ class ThreatHub:
         for c in ps:
             v = c.ports.view(inv)
             for x in v["vms"]:
-                x["ext"] = next((ext[i] for i in x["ips"] if i in ext), None)
+                y = next((ext[i] for i in x["ips"] if i in ext), None)
+                if y:
+                    ow = Counter()
+                    for ip, k in y.get("rem") or []:
+                        ow[self.owner.label(ip) or "기타"] += k
+                    y = {**{k: v2 for k, v2 in y.items() if k != "rem"}, "own": ow.most_common(4)}
+                x["ext"] = y
             out.append(v)
         return out
+
+    def _owners(self, rem: dict[str, list]) -> list[dict[str, Any]]:
+        """현재 세션을 상대 사업자별로 묶음 — 어느 내부 IP 가 얼마나 쓰는지"""
+        inv = self.hist.vm_index()
+        g: dict[str, dict] = {}
+        for ip, (n, b, src, pt) in rem.items():
+            o = self.owner.get(ip)
+            name = (o.get("service") or o.get("name") or "미확인") if o else "미확인"
+            x = g.setdefault(name, {"name": name, "kind": o.get("kind", "other") if o else "other", "kind_ko": o.get("kind_ko", "기타") if o else "기타", "org": o.get("org", "") if o else "",
+                                    "n": 0, "bytes": 0.0, "ips": 0, "region": Counter(), "src": Counter(), "port": Counter()})
+            x["n"] += n
+            x["bytes"] += b
+            x["ips"] += 1
+            if o and o.get("region"):
+                x["region"][o["region"]] += n
+            x["src"].update(src)
+            x["port"].update(pt)
+        out = [{**x, "region": x["region"].most_common(3), "port": x["port"].most_common(3), "src": [[i, b, (inv.get(i) or {}).get("vm", "")] for i, b in x["src"].most_common(5)], "nsrc": len(x["src"])} for x in g.values()]
+        return sorted(out, key=lambda x: (-x["bytes"], -x["n"]))[:40]
 
     def forti(self, minutes: int) -> dict[str, Any] | None:
         """2.59.0 FortiGate 카드 — syslog·REST 로그 집계 + 커넥터가 읽은 장비 상세"""
@@ -776,6 +826,13 @@ class ThreatHub:
         devs = [c.detail() for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "fortigate" and getattr(c, "enabled", True) and hasattr(c, "detail") and getattr(c, "status", None)]
         if not devs and not (fg and fg.devices):
             return None
+        raw = {c.name: ((c.fw.get("sessions") or {}).get("rem") or {}) for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "fortigate" and hasattr(c, "fw")}
+        for x in devs:
+            x["owners"] = self._owners(raw.get(x["connector"]) or {})
+            s = x["sessions"]
+            if s:
+                s["remotes"] = [[ip, c, k, self.owner.label(ip)] for ip, c, k in s.get("remotes") or []]
+                s["top_dst"] = [[ip, b, self.owner.label(ip)] for ip, b in s.get("top_dst") or []]
         now, tot, ser, ports = time.time(), Counter(), {}, Counter()
         n = min(180, minutes)
         for s in (fg.series.values() if fg else []):

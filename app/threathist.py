@@ -341,7 +341,7 @@ class ThreatHistory:
         rows = await self.store.q(f"SELECT ip, MAX(cc) cc, SUM(block) block, SUM(alert) alert, SUM(allow) allow, COUNT(*) hours, COUNT(DISTINCT (hr+{TZ_H})/24) days, "
                                   "GROUP_CONCAT(DISTINCT src) src, MAX(sig) sig, MAX(hr) last FROM threat_ip WHERE hr>=? GROUP BY ip "
                                   "ORDER BY SUM(block)+SUM(alert)*3 DESC LIMIT ?", (h0, limit))
-        return [{**r, "last": min(time.time(), r["last"] * 3600 + 3599), "src": sorted({s for s in (r["src"] or "").split(",") if s})} for r in rows]
+        return [{**r, "own": self.hub.owner.label(r["ip"]), "last": min(time.time(), r["last"] * 3600 + 3599), "src": sorted({s for s in (r["src"] or "").split(",") if s})} for r in rows]
 
     async def signatures(self, h0: int, limit: int = 100) -> list[dict]:
         return await self.store.q("SELECT src, sid, MAX(sig) sig, MIN(sev) sev, SUM(n) n, SUM(blocked) blocked, MAX(hr)*3600 last FROM threat_sig "
@@ -392,11 +392,11 @@ class ThreatHistory:
         items, skip = [], Counter()
         for r in rows:
             ip = r["ip"]
-            why = ("demo" if not valid_ip(ip) else "internal" if internal(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else "")
+            why = ("demo" if not valid_ip(ip) else "internal" if internal(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else "shared" if self.hub.owner.shared(ip) else "")
             if why:
                 skip[why] += 1
             elif len(items) < limit:
-                items.append(r)
+                items.append({**r, "own": self.hub.owner.label(ip)})
             else:
                 skip["limit"] += 1
         return {"hours": hours, "min": minimum, "items": items, "skipped": dict(skip), "generated": time.time()}

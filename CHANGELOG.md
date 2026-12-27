@@ -2,6 +2,16 @@
 
 버전별 주요 변경 사항입니다(최신 순). 설치·운영 상세는 [docs/GUIDE.md](docs/GUIDE.md).
 
+## 2.60.0 — 외부 IP 사업자 판별(Cloudflare·AWS·Azure…)·NSX 포트 통계 HTTP 400 대응·포트 상세
+
+| 항목 | 내용 |
+| --- | --- |
+| 외부 IP 사업자 | 외부 IP 마다 Cloudflare·AWS·Azure·Google·Oracle·Akamai·국내 통신사 등과 클라우드 리전, Cloudflare Tunnel·공용 DNS 여부를 표시. 외부 조회 없이 내장 자료로 판정. FortiGate 카드의 '사업자' 탭에서 사업자별 세션·전송량·많이 쓰는 내부 IP. 포트는 서비스 이름으로 표시(udp/7844 = Cloudflare Tunnel 등) |
+| 차단 안전장치 | CDN 엣지·공용 DNS·Cloudflare Tunnel 주소는 차단 후보·승인·피드에서 제외(막으면 관계없는 서비스까지 끊김) |
+| NSX 포트 통계 HTTP 400 | enforcement_point_path 등 요청 형식을 차례로 시도해 되는 것을 사용. 모두 실패하면 NSX 의 오류 문구를 표시하고 같은 vNIC 의 vCenter 통계로 채움 |
+| 포트 상세 | VM 이름을 누르면 NSX 'Port Statistics' 와 같은 항목(멀티캐스트·유니캐스트·드롭, SpoofGuard·DHCP·BPDU·DFW 차단). 수신/송신을 VM 기준으로 통일 |
+| IP DB 교체 | 국가 DB 의 npm 배포본에 잘못된 데이터가 있다는 배포처 공지에 따라 GitHub Releases 본(2026-12-11, 체크섬 확인)으로 교체 |
+
 ## 2.59.0 — FortiGate 로 관제 대시보드 전체 채우기·NSX 세그먼트/VPC VM 트래픽
 
 | 항목 | 내용 |

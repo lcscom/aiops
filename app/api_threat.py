@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import os
 import re
@@ -27,6 +28,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from .geoip import GeoIP, MMDBError
 from .threatmap import DEFAULTS
+from .connectors.nsxports import breakdown
 from .threatresp import FEED_DEFAULTS, clean_feed
 
 MAX_MMDB = 128 * 1024 * 1024
@@ -46,6 +48,20 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
                                 "ips": [], "sensors": [], "vms": None, "cve": None} for r in await HUB.hist.signatures(int(time.time() // 3600) - days * 24 + 1)]
         return s
 
+    @r.get("/api/security/nsx/port")
+    async def nsx_port(connector: str, path: str):
+        """2.60.0 포트 하나의 상세(NSX Port Statistics 와 같은 항목) — 수집 중인 포트만"""
+        c = next((c for c in HUB.e.connectors if c.name == connector and getattr(c, "type", "") == "nsx" and getattr(c, "ports", None)), None)
+        if not c or path not in c.ports.ports:
+            raise HTTPException(404, "수집 중인 포트가 아닙니다")
+        try:
+            st, why = await asyncio.wait_for(c.ports.fetch(path, probe=True), 30)
+        except Exception as e:  # noqa: BLE001
+            st, why = None, type(e).__name__
+        row = next((v for v in c.ports.view()["vms"] if v["path"] == path), {})
+        return {"port": c.ports.ports[path].get("display_name") or "", "row": row, "stats": breakdown(st) if st is not None else None, "error": why,
+                "series": [list(p) for p in c.ports.vm_series.get(path) or []]}
+
     @r.get("/api/security/threats/history")
     async def history(days: int = 7):
         return await HUB.hist.history(days)
@@ -55,7 +71,7 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         ip = ip.strip()[:64]
         if not re.fullmatch(r"[0-9A-Za-z:.\-]{2,64}", ip):
             raise HTTPException(400, "IP 주소가 아닙니다")
-        return await HUB.hist.ip_detail(ip, max(1, min(HUB.cfg["history_days"] * 24, hours)))
+        return {**await HUB.hist.ip_detail(ip, max(1, min(HUB.cfg["history_days"] * 24, hours))), "owner": HUB.owner.get(ip)}
 
     async def _json(request: Request) -> dict:
         try:

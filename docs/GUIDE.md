@@ -1814,6 +1814,13 @@ NSX·vCenter 등이 사설 인증서를 쓰는데 'TLS 인증서 검증'이 켜�
 
 관제 대시보드의 'NSX VM 트래픽' 카드. NSX 화면의 *VIEW STATISTICS* 와 같은 포트 누적 카운터를 1분마다 읽어 차이로 bps 를 계산합니다(두 번째 조회부터 표시, 이력은 메모리 — 세그먼트 6시간·VM 2시간). NSX 계정은 Auditor 면 됩니다. IP 는 NSX 가 아는 값, 없으면 vCenter 게스트 IP 를 씁니다. 부담을 줄이려면 NSX 커넥터의 'VM 트래픽 수집'을 끄거나 JSON 편집으로 `port_stats_interval`(초)을 늘리세요.
 
+### 67.6 외부 IP 의 사업자·NSX 포트 상세 (2.60.0)
+
+- 판정 순서: 알려진 서비스 주소(Cloudflare Tunnel·공용 DNS) → 클라우드 공개 대역(리전) → AS 번호. 자료는 버전 업데이트 때 함께 갱신되고, IP 를 외부로 보내지 않습니다.
+- AS 번호는 '누구의 네트워크인가'를 뜻합니다. Cloudflare·Fastly·Akamai 뒤의 실제 서비스가 무엇인지는 IP 만으로 알 수 없습니다.
+- NSX 통계가 실패하면 카드 위에 NSX 오류 문구가 나오고, 그동안 'vCenter' 표시가 붙은 값은 vCenter vNIC 통계입니다.
+- 수신/송신은 VM 기준입니다(수신 = NSX Transmitted, 송신 = NSX Received).
+
 ## 68. GitHub 에서 최신 버전 설치 (2.57.0)
 
 시스템·패치 › 최신 버전 확인 → 최신 버전 설치. 통신 조건·안전장치·2.56.0 이하에서 처음 올리는 방법은 [PATCH.md](PATCH.md#github-에서-바로-설치-2570).

@@ -5640,5 +5640,18 @@ window.AIOPS_I18N_EN = {
 "장비를 향한 차단 로그가 꺼져 있음": "Local-in deny logging is off",
 "외부 통신(FortiGate)": "External sessions (FortiGate)",
 "모든 세그먼트·VPC 의 VM 트래픽 수집(포트 통계)": "Collect VM traffic for all segments and VPCs (port statistics)",
-"로그도 REST 로 조회(syslog 로 오지 않는 종류만 사용)": "Also read logs over REST (only types not received by syslog)"
+"로그도 REST 로 조회(syslog 로 오지 않는 종류만 사용)": "Also read logs over REST (only types not received by syslog)",
+"사업자": "Provider",
+"많이 쓰는 내부": "Top internal sources",
+"통신사": "ISP",
+"공용 DNS": "Public DNS",
+"CDN·엣지": "CDN / edge",
+"포트 상세 통계": "Port statistics",
+"차단된 패킷": "Blocked packets",
+"수신 바이트": "Received bytes",
+"송신 바이트": "Sent bytes",
+"수신 패킷": "Received packets",
+"송신 패킷": "Sent packets",
+"멀티캐스트·브로드캐스트": "Multicast and broadcast",
+"유니캐스트": "Unicast"
 };
