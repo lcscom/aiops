@@ -14,6 +14,8 @@ if [[ -f /etc/rsyslog.d/90-vcf-aiops.conf ]]; then
   systemctl restart rsyslog || true
 fi
 systemctl disable --now aiops-heartbeat.timer 2>/dev/null || true
+systemctl disable --now aiops-posture.timer 2>/dev/null || true
+rm -rf /etc/systemd/system/aiops-posture.service /etc/systemd/system/aiops-posture.timer /usr/local/lib/aiops-agent
 rm -f /etc/systemd/system/aiops-heartbeat.service /etc/systemd/system/aiops-heartbeat.timer
 systemctl daemon-reload
 if [[ $PURGE -eq 1 ]]; then

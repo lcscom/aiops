@@ -19,7 +19,7 @@ class SecTodo:
         add = lambda key, lv, where, title, why, go, cmd="", name="": out.append({"key": key, "level": lv, "where": where, "title": title, "why": why, "go": go, "cmd": cmd, "name": name})   # noqa: E731
         for c in await hub.resp.cases("open", 20):
             add(f"case:{c['id']}", "crit", c.get("vm") or c["peer"], "공격받은 장비가 밖으로 통신함", f"{c['in_ip']} 의 공격 뒤 {c['out_ip']} 로 나가는 통신이 탐지됐습니다{' (방화벽이 차단함)' if c.get('out_blocked') else ''}", "case")
-        o = await hub.win.overview()
+        o, nolx = await hub.win.overview(), []
         for h in o["hosts"]:
             n = h["host"]
             if h["crit24"]:
@@ -31,6 +31,10 @@ class SecTodo:
             if h["os"] == "linux":
                 if a and a["state"] not in ("ok", "retired"):
                     add(f"win:{n}:agent", "warn", n, "Linux 로그가 오지 않음", "이 서버의 공격과 로그인을 볼 수 없습니다. 서버가 켜져 있으면 fluent-bit 서비스를 확인하세요", "win", "systemctl status fluent-bit --no-pager; journalctl -u fluent-bit -n 30 --no-pager", n)
+                if a and a["state"] == "ok" and not h["posture_ts"]:
+                    nolx.append(n)
+                elif a and h["posture_ts"] and now - h["posture_ts"] > 6 * 3600:
+                    add(f"win:{n}:oldposture", "info", n, f"노출 점검이 {int((now - h['posture_ts']) // 3600)}시간째 멈춤", "지금 보이는 설정은 예전 값입니다", "win", "systemctl status aiops-posture.timer aiops-posture.service --no-pager", n)
                 continue
             if a and a["state"] not in ("ok", "retired"):
                 add(f"win:{n}:agent", "warn", n, "Windows 로그가 오지 않음", "이 서버의 공격과 로그인을 볼 수 없습니다. 서버가 켜져 있으면 fluent-bit 서비스를 확인하세요", "win", "Get-Service fluent-bit; Get-Content \"$env:ProgramData\\fluent-bit\\fluent-bit.log\" -Tail 30", n)
@@ -38,6 +42,8 @@ class SecTodo:
                 add(f"win:{n}:noposture", "info", n, "노출 점검을 받은 적 없음", "방화벽·계정 상태를 볼 수 없습니다. 설치 명령을 한 번 더 실행하면 1시간마다 점검합니다", "win", name=n)
             elif h["posture_ts"] and now - h["posture_ts"] > 6 * 3600 and a:
                 add(f"win:{n}:oldposture", "info", n, f"노출 점검이 {int((now - h['posture_ts']) // 3600)}시간째 멈춤", "예약 작업 'AIOps Posture' 를 확인하세요. 지금 보이는 설정은 예전 값입니다", "win", name=n)
+        if nolx:
+            add("lx:noposture", "info", nolx[0] if len(nolx) == 1 else f"Linux {len(nolx)}대", "노출 점검을 받은 적 없음", f"SSH 설정·방화벽·계정을 볼 수 없습니다. '+ Linux 추가'의 명령을 한 번 더 실행하면 1시간마다 점검합니다: {', '.join(nolx[:8])}", "win", name=nolx[0])
         for v in o["public_vms"][:20]:
             add(f"pub:{v['vm']}", "warn", v["vm"], f"공인 IP 를 쓰는 {'Windows' if v['windows'] else 'Linux'} 인데 로그인 기록이 없음", "공격과 로그인을 볼 수 없습니다. 에이전트를 설치하세요", "win")
         for c in getattr(hub.e, "connectors", []):

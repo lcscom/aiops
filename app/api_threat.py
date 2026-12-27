@@ -146,7 +146,7 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         ip = ip.strip()[:64]
         if not re.fullmatch(r"[0-9A-Za-z:.\-]{2,64}", ip):
             raise HTTPException(400, "IP 주소가 아닙니다")
-        return {**await HUB.hist.ip_detail(ip, max(1, min(HUB.cfg["history_days"] * 24, hours))), "owner": HUB.owner.get(ip)}
+        return {**await HUB.hist.ip_detail(ip, max(1, min(HUB.cfg["history_days"] * 24, hours))), "owner": HUB.owner.get(ip), "servers": await HUB.win.by_ip(ip, 840)}
 
     async def _json(request: Request) -> dict:
         try:

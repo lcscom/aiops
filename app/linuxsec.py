@@ -6,7 +6,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-IDENTS = {"sshd", "sshd-session", "sshd-auth", "sudo", "su", "useradd", "userdel", "usermod", "groupadd", "gpasswd", "passwd", "chpasswd", "crontab"}
+from .agents import LOGIN_IDENTS as IDENTS
+
+BYUSER = {"sudo", "su", "passwd", "gpasswd", "crontab"}          # 일반 사용자가 실행하는 프로그램 — 나머지는 root 로만 돎
 TAIL = r"from (\S+) port \d+(?: ssh2)?(?:: .*)?$"
 FAIL = re.compile(r"^Failed (password|keyboard-interactive(?:/\S+)?) for (invalid user )?(.*) from (\S+) port \d+(?: ssh2)?$")
 OK = re.compile(r"^Accepted (\S+) for (\S+) from (\S+) port \d+(?: ssh2)?(?:: .*)?$")
@@ -34,11 +36,22 @@ def relevant(ev) -> bool:
     return ev.source in ("vm", "baremetal") and "EventID" not in ev.attrs and str(ev.attrs.get("ident") or ev.attrs.get("app") or "") in IDENTS
 
 
+def genuine(ev) -> bool:
+    """journald 는 보낸 프로세스의 UID·이름을 커널에서 받아 붙인다. 일반 사용자가 logger 로 'Accepted password …' 를 꾸며 넣은 것은 버림(rsyslog 방식에는 이 값이 없어 그대로 믿음)"""
+    a = ev.attrs
+    i = str(a.get("ident") or "")
+    if i in BYUSER:
+        return not a.get("comm") or a["comm"] == i
+    return a.get("uid", "0") == "0"
+
+
 def _k(kind: str, title: str, detail: str, sev: str, user: str = "") -> dict[str, Any]:
     return {"kind": kind, "eid": 0, "user": user, "ip": "", "title": title, "detail": detail[:300], "sev": sev}
 
 
 def decode(ev, clean_ip) -> dict[str, Any] | None:
+    if not genuine(ev):
+        return None
     ident, pid, m = ident_of(ev)
     m, n = m.strip(), 1
     if ident.startswith("sshd"):
@@ -99,6 +112,7 @@ def decode(ev, clean_ip) -> dict[str, Any] | None:
     return None
 
 
+NOROOT = "# 일반 계정으로 접속과 sudo 가 되는지 먼저 확인\nprintf 'PermitRootLogin no\\n' | sudo tee /etc/ssh/sshd_config.d/00-aiops-noroot.conf >/dev/null\nsudo sshd -t && (sudo systemctl reload ssh 2>/dev/null || sudo systemctl reload sshd)\nsudo sshd -T | grep -i ^permitrootlogin"
 KEYONLY = ("# 1. 먼저 이 서버에 SSH 키로 로그인되는지 새 창에서 확인하세요. 지금 창은 닫지 마세요\n"
            "sudo install -m 600 /dev/stdin /etc/ssh/sshd_config.d/00-aiops-keyonly.conf <<'EOF'\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nEOF\n"
            "# 2. 문법 검사를 통과할 때만 적용\nsudo sshd -t && (sudo systemctl reload ssh 2>/dev/null || sudo systemctl reload sshd)\n"
@@ -116,7 +130,7 @@ def risks(s: dict[str, Any], direct: bool) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     add = lambda k, lv, t, y, cmd="": out.append({"key": k, "level": lv, "title": t, "why": y, "cmd": cmd})   # noqa: E731
     if s["root_ext"]:
-        add("ssh-root", "bad", f"외부에서 root 로 직접 SSH 로그인({s['root_ext']}회)", "모든 서버에 있는 이름이라 비밀번호나 키만 맞으면 바로 전체 권한입니다. 일반 계정으로 들어온 뒤 sudo 를 쓰세요", "# 일반 계정으로 접속과 sudo 가 되는지 먼저 확인\nprintf 'PermitRootLogin no\\n' | sudo tee /etc/ssh/sshd_config.d/00-aiops-noroot.conf >/dev/null\nsudo sshd -t && (sudo systemctl reload ssh 2>/dev/null || sudo systemctl reload sshd)\nsudo sshd -T | grep -i ^permitrootlogin")
+        add("ssh-root", "bad", f"외부에서 root 로 직접 SSH 로그인({s['root_ext']}회)", "모든 서버에 있는 이름이라 비밀번호나 키만 맞으면 바로 전체 권한입니다. 일반 계정으로 들어온 뒤 sudo 를 쓰세요", NOROOT)
     if s["pw_ext"]:
         add("ssh-pw", "bad" if s["atk"] else "warn", f"외부에서 비밀번호로 SSH 로그인({s['pw_ext']}회)", f"비밀번호를 받는 서버는 대입 공격이 통합니다{'. 지금 외부 주소 ' + str(s['atk_ips']) + '곳이 시도하고 있습니다' if s['atk'] else ''}. 키 로그인으로 바꾸고 비밀번호를 끄세요", KEYONLY)
     elif s["atk_pw"] >= 20:

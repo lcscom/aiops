@@ -298,6 +298,104 @@ EOF
   ok "rsyslog 재시작 · 하트비트 타이머 활성"
 }
 
+# =============================================================== 노출 점검(2.74.0) — 1시간마다 설정을 읽기만 해서 저널에 한 줄 남김
+write_posture() {
+  command -v systemctl >/dev/null || return 0
+  step "노출 점검 등록(1시간마다 · 읽기만)"
+  install -d -m 0755 /usr/local/lib/aiops-agent
+  cat > /usr/local/lib/aiops-agent/posture.sh <<'POSTURE'
+#!/usr/bin/env bash
+# VCF AIops 노출 점검 — SSH 설정·열린 포트·방화벽·계정·키 지문·업데이트를 읽어 한 줄로 출력. 아무것도 바꾸지 않으며 비밀번호 해시·키 원문은 내보내지 않음
+#   직접 보기: sudo /usr/local/lib/aiops-agent/posture.sh --show
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+O="AIOPS1 "; ERR=""
+j()   { paste -sd, - | sed 's/,,*/,/g;s/^,//;s/,$//'; }
+put() { O+="$1=$(printf '%s' "$2" | tr '\n\t' '  ' | tr -d ';=' | cut -c1-"${3:-900}");"; }
+err() { ERR+="${ERR:+,}$1"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+. /etc/os-release 2>/dev/null; put os "${PRETTY_NAME:-$ID}"; put kern "$(uname -r)"; put up "$(( $(cut -d. -f1 /proc/uptime) / 86400 ))"
+put ips "$(ip -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' | j)"
+# SSH — 외부에서 온 접속에 실제로 적용되는 값(Match 포함)
+if have sshd; then
+  [ -d /run/sshd ] || mkdir -p /run/sshd 2>/dev/null
+  T="$(sshd -T -C user=root,host=ext,addr=203.0.113.1 2>/dev/null || sshd -T 2>/dev/null)"
+  if [ -n "$T" ]; then
+    for k in passwordauthentication kbdinteractiveauthentication permitrootlogin permitemptypasswords maxauthtries; do put "ssh_$k" "$(awk -v k=$k '$1==k{print $2; exit}' <<<"$T")"; done
+    grep -q '^kbdinteractiveauthentication' <<<"$T" || put ssh_kbdinteractiveauthentication "$(awk '$1=="challengeresponseauthentication"{print $2; exit}' <<<"$T")"
+    put ssh_port "$(awk '$1=="port"{print $2}' <<<"$T" | paste -sd' ' -)"
+    put ssh_allow "$(awk '$1~/^allow(users|groups)$/{$1="";print}' <<<"$T" | paste -sd' ' -)"
+  else err sshd; fi
+fi
+A=0; for u in ssh sshd ssh.socket sshd.socket; do systemctl is-active --quiet $u 2>/dev/null && A=1; done; put sshon $A
+if have ss; then
+  put listen "$(ss -H -ltnp 2>/dev/null | awk '{n=split($4,a,":"); p=a[n]; h=substr($4,1,length($4)-length(p)-1); q=""; if (match($0,/users:\(\("[^"]+/)) q=substr($0,RSTART+9,RLENGTH-9); print h"|"p"|"q}' | sort -u | head -80 | j)" 2600
+else err listen; fi
+# 방화벽 — 들어오는 접속을 막는 것이 하나라도 있는가
+FW=none
+if grep -qi '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null && have ufw; then FW=ufw
+elif systemctl is-active --quiet firewalld 2>/dev/null; then FW=firewalld
+elif have nft && nft list ruleset 2>/dev/null | awk '/hook input/{i=1; if (/policy drop/) f=1} i&&!/@addr/&&/(^|[ \t])(drop|reject)/{f=1} /^\t}/{i=0} END{exit !f}'; then FW=nftables
+elif have iptables && iptables -S INPUT 2>/dev/null | grep -qE '^-P INPUT DROP|-j (DROP|REJECT)'; then FW=iptables; fi
+put fw $FW
+ADM="$( { for g in sudo wheel admin; do getent group $g | cut -d: -f4 | tr ',' '\n'; done; } | grep -v '^$' | sort -u)"
+put admins "$(j <<<"$ADM")"
+put uid0 "$(awk -F: '$3==0&&$1!="root"{print $1}' /etc/passwd | j)"
+if [ -r /etc/shadow ]; then
+  put nopw "$(awk -F: 'NR==FNR{if($7!~/(nologin|false|sync|halt|shutdown)$/)s[$1]=1;next} ($1 in s)&&$2==""{print $1}' /etc/passwd /etc/shadow | j)"
+  D=$(( $(date +%s) / 86400 ))
+  put users "$(awk -F: -v d=$D -v adm=" $(tr '\n' ' ' <<<"$ADM")" 'NR==FNR{if($7!~/(nologin|false|sync|halt|shutdown)$/)s[$1]=1;next} ($1 in s)&&$2~/^[$_]/{print $1"|"((index(adm," "$1" ")||$1=="root")?1:0)"|"($3>0?d-$3:"")}' /etc/passwd /etc/shadow | head -40 | j)" 1500
+else err shadow; fi
+K=""
+while IFS=: read -r u _ _ _ _ h _; do
+  for f in "$h/.ssh/authorized_keys" "$h/.ssh/authorized_keys2"; do
+    [ -f "$f" ] && K+="$(timeout 5 ssh-keygen -lf "$f" 2>/dev/null | awk -v u="$u" '{print u"|"substr($2,8,16)}')"$'\n'
+  done
+done < <(sort -u -t: -k6,6 /etc/passwd)
+put keys "$(tr -d '=' <<<"$K" | grep -v '^$' | head -60 | j)" 2200
+put nopasswd "$(cat /etc/sudoers /etc/sudoers.d/* 2>/dev/null | grep -v '^[[:space:]]*#' | awk '/NOPASSWD/{print $1}' | sort -u | j)"
+# 업데이트 — 이미 받아 둔 목록으로만 셈(저장소에 접속하지 않음)
+if have apt-get; then put sec "$(timeout 60 apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst' | grep -ciE 'security')"
+elif have dnf; then X="$(timeout 90 dnf -C -q updateinfo list --security 2>/dev/null)" && put sec "$(grep -c . <<<"$X")" || err sec
+else err sec; fi
+R=0; [ -f /var/run/reboot-required ] && R=1; have needs-restarting && { timeout 60 needs-restarting -r >/dev/null 2>&1; [ $? -eq 1 ] && R=1; }; put reboot $R
+if have fail2ban-client; then
+  if S="$(timeout 10 fail2ban-client status sshd 2>/dev/null)"; then put f2b on; put f2bn "$(awk -F'\t' '/Currently banned/{print $NF}' <<<"$S")"; else put f2b off; fi
+fi
+put cron "$( { ls -1 /etc/cron.d 2>/dev/null | sed 's|^|/etc/cron.d/|'; ls -1 /var/spool/cron/crontabs 2>/dev/null | sed 's|^|crontab |'; [ -d /var/spool/cron/crontabs ] || ls -1 /var/spool/cron 2>/dev/null | sed 's|^|crontab |'; } | sort -u | j)"
+[ -s /etc/ld.so.preload ] && put preload "$(paste -sd' ' /etc/ld.so.preload)" 200
+put err "$ERR"
+if [ "${1:-}" = "--show" ]; then tr ';' '\n' <<<"$O"; else logger -t aiops-posture -p daemon.notice --size 8000 -- "$O" 2>/dev/null || logger -t aiops-posture -p daemon.notice -- "$O"; fi
+POSTURE
+  chmod 0755 /usr/local/lib/aiops-agent/posture.sh
+  cat > /etc/systemd/system/aiops-posture.service <<'EOF'
+[Unit]
+Description=VCF AIops exposure check (read-only)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/aiops-agent/posture.sh
+Nice=10
+TimeoutStartSec=300
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=read-only
+PrivateTmp=yes
+EOF
+  cat > /etc/systemd/system/aiops-posture.timer <<'EOF'
+[Unit]
+Description=VCF AIops exposure check every hour
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now aiops-posture.timer >/dev/null 2>&1 || true
+  systemctl start aiops-posture.service && ok "노출 점검 완료 — 직접 보기: sudo /usr/local/lib/aiops-agent/posture.sh --show" \
+    || echo "  ! 노출 점검 실패 — journalctl -u aiops-posture 로 확인(로그 전송에는 영향 없음)"
+}
+
 # =============================================================== 실행
 if [[ "$MODE" == "fluentbit" ]]; then
   probe_server
@@ -312,6 +410,7 @@ if [[ "$MODE" == "fluentbit" ]]; then
 else
   install_rsyslog_mode
 fi
+write_posture
 logger -t vcf-aiops-agent -p user.notice "VCF AIops agent installed (mode=${MODE}, kind=${KIND}${ROLE:+, role=${ROLE}})" || true
 echo
 ok "완료 — AIOps 화면 › VM·서버 에이전트 에서 '${HOST}' 가 1분 내 '정상'으로 표시되는지 확인하세요."

@@ -55,6 +55,7 @@ def _host(it: dict, peer: str) -> str:
     return peer
 
 
+LOGIN_IDENTS = {"sshd", "sshd-session", "sshd-auth", "sudo", "su", "useradd", "userdel", "usermod", "groupadd", "gpasswd", "passwd", "chpasswd", "crontab", "aiops-posture"}
 TOKEN_RX = re.compile(r"aiops_[A-Za-z0-9_-]{24,}")     # 2.66.0 설치 명령이 PowerShell 로그에 남아 우리 토큰이 로그로 되돌아오는 것 방지
 
 
@@ -157,6 +158,8 @@ def normalize(it: dict, peer: str, sev_from_text) -> tuple[str, LogEvent | None,
             sev = s2
         msg = f"{ident}{f'[{pid}]' if pid else ''}: {body}" if ident else body
         attrs.update({"unit": unit, "ident": ident, "priority": pri})
+        if ident in LOGIN_IDENTS:                          # 2.74.0 누가 남긴 줄인지(커널이 붙인 값) — logger 로 흉내 낸 줄을 걸러 냄
+            attrs.update({k: str(it[f])[:40] for k, f in (("uid", "_UID"), ("comm", "_COMM")) if it.get(f) not in (None, "")})
         return "journald", LogEvent(source=src, connector="agent", message=msg[:8000], severity=sev, host=host,
                                     entity=ident or unit, kind="log", ts=_ts(it), attrs=attrs), meta
     body = _text(it.get("message") or it.get("msg") or it.get("log") or it.get("text") or it.get("MESSAGE")).strip()
