@@ -20,6 +20,7 @@ from .models import LogEvent
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS win_event(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, host TEXT, kind TEXT, user TEXT, ip TEXT, sev TEXT, eid INTEGER, msg TEXT);
 CREATE INDEX IF NOT EXISTS ix_win_event ON win_event(host, ts);
+CREATE TABLE IF NOT EXISTS win_trust(host TEXT, ip TEXT, by TEXT, ts REAL, PRIMARY KEY(host, ip)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS win_fail(hr INTEGER, host TEXT, ip TEXT, n INTEGER, users TEXT, PRIMARY KEY(hr, host, ip)) WITHOUT ROWID;
 """
 KEEP_DAYS = 35
@@ -32,6 +33,13 @@ KEY = {4720: ("account", "계정 생성", "error"), 4722: ("account", "계정 �
        1116: ("malware", "Defender 악성코드 탐지", "critical"), 1117: ("malware", "Defender 조치", "warning"), 5001: ("defender", "Defender 실시간 보호 꺼짐", "critical"), 4104: ("powershell", "의심스러운 PowerShell", "error")}
 IPRX = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 WINDOW, BF, BF_CRIT, DIST_WINDOW, DIST_IPS = 300, 10, 100, 600, 20
+
+
+# 2.66.0 PowerShell 4104 — Windows 가 '경고'로 남기는 것 중 대부분은 CIM 모듈(SmbShare·DnsClient·NetTCPIP …)을 불러올 때 자동 생성되는 코드
+CDXML = re.compile(r"^\s*#requires -version 3\.0\s+try \{ Microsoft\.PowerShell\.Core\\Set-StrictMode -Off \} catch \{ \}\s+\$script:MyModule = \$MyInvocation\.MyCommand\.ScriptBlock\.Module\s+\$script:ClassName = '", re.I)
+PSBAD = re.compile(r"FromBase64String|-enc(odedcommand)?\s|DownloadString|DownloadFile|DownloadData|Invoke-Expression|\biex\b|AmsiUtils|amsiInitFailed|mimikatz|Invoke-Shellcode|VirtualAlloc|WriteProcessMemory|"
+                   r"Add-MpPreference|Set-MpPreference|sekurlsa|lsass|Net\.Sockets\.TCPClient|New-LocalUser|Add-LocalGroupMember|vssadmin|Invoke-Mimi|Reflection\.Assembly", re.I)
+LOOK = str.maketrans({"I": "l", "1": "l", "|": "l", "O": "o", "0": "o"})          # 화면 글자를 잘못 읽은 이름(l ↔ I, o ↔ 0)
 
 
 def _ip(v: Any) -> str:
@@ -77,6 +85,18 @@ def decode(ev: LogEvent) -> dict[str, Any] | None:
     if eid == 4104 and ev.severity not in ("warning", "error", "critical"):
         return None
     k, title, sev = KEY[eid]
+    if eid == 4104:                                      # [순번, 전체, 본문, ScriptBlock ID, 경로]
+        body = ev.message
+        det = re.sub(r"\s+", " ", g(2) or body)[:260]
+        m = PSBAD.search(body)
+        r = {"kind": k, "eid": eid, "user": "", "ip": "", "title": title, "detail": det, "sev": "error" if m else "warning", "block": g(3), "part": g(0) or "1", "why": m.group(0) if m else ""}
+        if CDXML.match(g(2)) and not m:
+            r["auto"] = True
+        elif re.match(r"\s*\$ErrorActionPreference='Stop'; \$s='https?://[^']+'; \$f=Join-Path \$PWD 'install-agent\.ps1';", g(2)):
+            r.update(sev="info", title="AIOps 에이전트 설치 명령")
+        return r
+    if eid == 7045 and g(0).startswith("Fluent Bit (VCF AIops agent)") and "\\fluent-bit\\bin\\fluent-bit.exe" in g(1):
+        sev, title = "info", "AIOps 에이전트 서비스 등록"
     det = {4720: g(0), 4722: g(0), 4725: g(0), 4726: g(0), 4728: f"{g(2)} ← {g(0) or g(1)}", 4732: f"{g(2)} ← {g(0) or g(1)}", 4756: f"{g(2)} ← {g(0) or g(1)}", 4740: g(0),
            7045: f"{g(0)} — {g(1)}", 4697: f"{g(4)} — {g(5)}", 4698: g(4)}.get(eid) or re.sub(r"^EventID=\d+ [^:]*: ", "", ev.message)[:220]
     by = {4720: 4, 4722: 4, 4725: 4, 4726: 4, 4728: 6, 4732: 6, 4756: 6, 4697: 1, 4698: 1, 1102: 1}.get(eid)
@@ -93,6 +113,8 @@ class WinSec:
         self.new: list[tuple] = []
         self.pf: dict[tuple, list] = {}                 # (시, 호스트, ip) → [n, 계정들]
         self.flags: dict[str, float] = {}
+        self.trust: set[tuple] = set()                  # (호스트, ip) 본인 접속으로 확인
+        self.blocks: OrderedDict = OrderedDict()        # ScriptBlock ID → 자동 생성 여부(나뉘어 오는 뒷부분 처리)
         self.recent: dict[str, tuple] = {}              # 4624 와 LSM 21 이 같은 로그인을 두 번 말함
 
     def _host(self, h: str) -> dict:
@@ -188,17 +210,18 @@ class WinSec:
             return ev
         f = h["fails"].get(ip) if ip else None
         nf = f["n"] if f and ev.ts - f["last"] < 86400 else 0
-        sev = "critical" if ext and nf >= 3 else "error" if nf >= 10 else "warning" if ext else "info"
+        ok = (ev.host.lower(), ip) in self.trust and nf < 10
+        sev = "info" if ok else "critical" if ext and nf >= 3 else "error" if nf >= 10 else "warning" if ext else "info"
         self._add(ev, "login", d["user"], ip, sev, d["eid"], d["how"] + (f" · 직전 실패 {nf}회" if nf else ""))
         if ext:
             h["ext_login"] = max(h["ext_login"], ev.ts)
         if old:
             return ev
         if ext:
-            self.hub.record(ip, "alert" if nf >= 3 else "allow", "windows", sig=f"Windows 로그인 성공({d['how']})", dev=ev.host)
+            self.hub.record(ip, "alert" if nf >= 3 and not ok else "allow", "windows", sig=f"Windows 로그인 성공({d['how']})", dev=ev.host)
         if sev in ("critical", "error"):
             self._alert(ev, sev, "account-takeover", f"win-ok|{ev.host}|{ip}|{user}", f"Windows {ev.host}: 로그인 실패 {nf}회 뒤 성공 — {self._who(ip)} 계정 {d['user']} ({d['how']}). 본인이 아니면 즉시 차단·비밀번호 변경", srcip=ip, user=d["user"])
-        elif ext and (user, ip) not in h["known"]:
+        elif ext and not ok and (user, ip) not in h["known"]:
             self._alert(ev, "warning", "external-login", f"win-ext|{ev.host}|{ip}|{user}", f"Windows {ev.host}: 외부에서 로그인 — {self._who(ip)} 계정 {d['user']} ({d['how']}, 이 주소에서 처음)", 86400, srcip=ip, user=d["user"])
         if ext:
             h["known"].add((user, ip))
@@ -215,11 +238,27 @@ class WinSec:
 
     def _key(self, ev, h, d, now, old):
         sev = d["sev"]
+        ev.attrs["no_anomaly"] = 1
+        if d["kind"] == "powershell":                    # 한 스크립트가 여러 조각으로 나뉘어 옴 — 한 줄로. 자동 생성 모듈 코드는 원문 로그에만 남김
+            b = f"{ev.host}|{d['block'] or id(ev)}"
+            seen = self.blocks.get(b)
+            bad = d["sev"] == "error"
+            if seen is None:
+                self.blocks[b] = "auto" if d.get("auto") else "bad" if bad else "shown"
+                if len(self.blocks) > 5000:
+                    self.blocks.popitem(last=False)
+                if d.get("auto") or ("cmdletization" in d["detail"] and not bad):
+                    return ev
+            elif not bad or seen == "bad":
+                return ev
+            else:
+                self.blocks[b] = "bad"
+            if d["why"]:
+                d["title"] += f"({d['why']})"
         near = h["ext_login"] and 0 <= ev.ts - h["ext_login"] < 86400
         if near and d["kind"] in ("account", "group", "service", "task", "logclear", "audit", "defender") and sev in ("warning", "error"):
             sev = "critical" if sev == "error" else "error"
         self._add(ev, d["kind"], d["user"], "", sev, d["eid"], f"{d['title']}: {d['detail']}")
-        ev.attrs["no_anomaly"] = 1
         if not old and sev in ("error", "critical"):
             self._alert(ev, sev, "host-tamper", f"win-key|{ev.host}|{d['eid']}|{d['detail'][:80]}", f"Windows {ev.host}: {d['title']} — {d['detail']}{' · 작업자 ' + d['user'] if d['user'] else ''}{' (외부 로그인 뒤 24시간 안)' if near else ''}", 3600)
         return ev
@@ -227,6 +266,11 @@ class WinSec:
     # ------------------------------------------------------------
     async def load(self) -> None:
         cut = time.time() - 7 * 86400
+        self.trust = {(r["host"].lower(), r["ip"]) for r in await self.store.q("SELECT host, ip FROM win_trust")}
+        # 2.66.0 이전 버전이 '높음'으로 남긴 Windows 모듈 자동 생성 코드 정리(원문 로그는 그대로)
+        await self.store.x("DELETE FROM win_event WHERE kind='powershell' AND sev='error' AND (msg LIKE '%cmdletization%' OR msg LIKE '%Set-StrictMode -Off } catch { }%$script:MyModule%' OR (msg LIKE '%텍스트를 만드는 중(%' AND msg NOT LIKE '%텍스트를 만드는 중(1/%'))")
+        await self.store.x("UPDATE win_event SET sev='info' WHERE kind='powershell' AND msg LIKE '%$f=Join-Path $PWD ''install-agent.ps1''%'")
+        await self.store.x("UPDATE win_event SET sev='info' WHERE kind='service' AND msg LIKE '%Fluent Bit (VCF AIops agent)%fluent-bit.exe%'")
         for r in await self.store.q("SELECT host, user, ip, MAX(ts) ts FROM win_event WHERE kind='login' AND ts>? GROUP BY host, user, ip", (time.time() - KEEP_DAYS * 86400,)):
             h = self._host(r["host"])
             if r["ip"] and not self.hub.local(r["ip"]):
@@ -234,6 +278,36 @@ class WinSec:
                 h["ext_login"] = max(h["ext_login"], r["ts"])
         for r in await self.store.q("SELECT host, ip, SUM(n) n, MAX(hr)*3600+3599 last FROM win_fail WHERE hr>? GROUP BY host, ip ORDER BY last DESC LIMIT 20000", (int(cut // 3600),)):
             self._host(r["host"])["fails"].setdefault(r["ip"], {"n": r["n"], "last": min(time.time(), r["last"]), "users": set()})
+
+    async def set_trust(self, host: str, ip: str, on: bool, by: str) -> None:
+        """이 서버에 이 주소로 들어온 것은 본인 — 실패 몇 번 뒤 성공해도 '침입 의심'으로 올리지 않음(10회 이상이면 계속 경보)"""
+        k = (host.lower(), ip)
+        if on:
+            self.trust.add(k)
+            await self.store.x("INSERT INTO win_trust(host,ip,by,ts) VALUES(?,?,?,?) ON CONFLICT(host,ip) DO UPDATE SET by=excluded.by, ts=excluded.ts", (*k, by, time.time()))
+        else:
+            self.trust.discard(k)
+            await self.store.x("DELETE FROM win_trust WHERE host=? AND ip=?", k)
+
+    async def _exposed(self, host: str, atk: list[dict]) -> dict:
+        """공격자가 실제 계정 이름을 알고 있는가 — 로그인에 성공한 계정과 겹치는 시도, 모양만 비슷한 이름(화면을 읽은 흔적)"""
+        real = {r["user"].split("\\")[-1] for r in await self.store.q("SELECT DISTINCT user FROM win_event WHERE host=? AND kind='login'", (host,)) if r["user"]}
+        by = {u.lower(): u for u in real}
+        hit: dict[str, set] = {}
+        like: dict[str, set] = {}
+        for a in atk:
+            if not a["ext"] or (host.lower(), a["ip"]) in self.trust or a["ok"]:
+                continue
+            for u in a["_all"]:
+                n = u.split("\\")[-1]
+                if n.lower() in by:
+                    hit.setdefault(by[n.lower()], set()).add(a["ip"])
+                else:
+                    for r in real:
+                        if n.translate(LOOK).lower() == r.translate(LOOK).lower():
+                            like.setdefault(n, set()).add(a["ip"])
+        return {"accounts": [{"user": u, "ips": len(i)} for u, i in sorted(hit.items(), key=lambda x: -len(x[1])) if len(i) >= 2 or u.lower() not in ("administrator", "admin", "guest", "user")],
+                "misread": [{"user": u, "ips": len(i)} for u, i in like.items()]}
 
     async def flush(self) -> None:
         nw, self.new = self.new, []
@@ -286,15 +360,20 @@ class WinSec:
         for r in atk:
             r["users"] = [u for u in dict.fromkeys((r["users"] or "").split(",")) if u]
             us.update({u: r["n"] for u in r["users"][:20]})
-            r.update(tag(r["ip"]), ok=okip.get(r["ip"]), blocked=r["ip"] in blk, users=r["users"][:12], nusers=len(r["users"]))
+            r.update(tag(r["ip"]), ok=okip.get(r["ip"]), blocked=r["ip"] in blk, mine=(host.lower(), r["ip"]) in self.trust, _all=r["users"], users=r["users"][:12], nusers=len(r["users"]))
+        exposed = await self._exposed(host, atk)
+        for r in atk:
+            r.pop("_all")
         ser: dict[int, list] = {}
         for r in await self.store.q("SELECT hr, SUM(n) n FROM win_fail WHERE host=? AND hr>=? GROUP BY hr", (host, h0)):
             ser[r["hr"]] = [r["n"], 0]
-        ev = await self.store.q("SELECT * FROM win_event WHERE host=? AND ts>? ORDER BY ts DESC LIMIT 400", (host, now - hours * 3600))
+        ev = []                                          # 2.66.0 종류별로 따로 — PowerShell 이 많아도 계정·서비스 변경이 밀려나지 않게
+        for cond, lim in (("kind IN ('login','logoff')", 400), ("kind NOT IN ('login','logoff','powershell')", 150), ("kind='powershell'", 40)):
+            ev += await self.store.q(f"SELECT * FROM win_event WHERE host=? AND ts>? AND {cond} ORDER BY ts DESC LIMIT {lim}", (host, now - hours * 3600))   # noqa: S608
         for r in ev:
             if r["kind"] == "login" and r["ip"] and not self.hub.local(r["ip"]):
                 ser.setdefault(int(r["ts"] // 3600), [0, 0])[1] += 1
-            r.update(tag(r["ip"]))
+            r.update(tag(r["ip"]), mine=(host.lower(), r["ip"]) in self.trust)
         ip = self.hub.host_ip(host)
         h = self.hosts.get(host) or {}
         fw = await self.hub.resp.host(ip, min(hours, 168)) if ip else None
@@ -302,5 +381,5 @@ class WinSec:
         for x in vip:                                    # NAT 앞(공인 IP)에서 막힌 것도 이 서버를 노린 것
             fw["remotes"] += (await self.hub.resp.host(x, min(hours, 168)))["remotes"]
         return {"host": host, "ip": " · ".join([ip, *vip]) if ip else "", "hours": hours, "from": h0 * 3600, "series": [[k * 3600, *v] for k, v in sorted(ser.items())], "attackers": atk, "users": us.most_common(15),
-                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff")][:150],
+                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed,
                 "open": [{**o, **tag(o["ip"])} for o in (h.get("open") or {}).values()], "last": h.get("last") or 0, "channels": dict((h.get("chan") or Counter()).most_common(20)), "firewall": fw}

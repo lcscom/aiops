@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.65.0",
- "created": "2026-12-27T23:05:16+0900",
- "sha256": "68600361ee695f9677f1687e80b21756814b8710a54e1be169c2c2808af67e98",
- "size": 66564989,
+ "version": "2.66.0",
+ "created": "2026-12-27T23:17:21+0900",
+ "sha256": "8dac5604d148f786490ed4b1fe6cd035fb6fbaf4d856480c82f07546f21aad01",
+ "size": 66572042,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.65.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.66.0.tgz.part00",
    "size": 26214400,
-   "sha256": "87db1637be1bb376b2eccd9609f87bbb97efb114a2facb3b3d7d2b8580f41197"
+   "sha256": "d780a37f057fd79e687fff9bf132352fb7f729b3a17dc69edc68ac91413f3146"
   },
   {
-   "name": "vcf-aiops-patch-2.65.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.66.0.tgz.part01",
    "size": 26214400,
-   "sha256": "5ecb06f3b124e5248b61ef235b4032c923570e334ce831a3dad3c0bd287eaf75"
+   "sha256": "0904676596bf7911508f8b0909cc0b1ef117e9305697bf73e6958b4b34942cf7"
   },
   {
-   "name": "vcf-aiops-patch-2.65.0.tgz.part02",
-   "size": 14136189,
-   "sha256": "f818b8e1049a3bb0e9ff242b187e5d7d02de69f2fcf9e80f8cf73a02f54a7356"
+   "name": "vcf-aiops-patch-2.66.0.tgz.part02",
+   "size": 14143242,
+   "sha256": "ab0f379ef6514a0e93c02a7fa8b7cc8fa33273f542eabafc8ee12c9a72d058f1"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.66.0",
+   "title": "Windows 침입 판정 정확도: PowerShell 오탐 제거·계정 이름 노출·본인 접속 표시"
+  },
   {
    "version": "2.65.0",
    "title": "Windows 에이전트: 설치했는데 화면에 안 보이는 문제"
@@ -99,10 +103,6 @@
   {
    "version": "2.48.1",
    "title": "Ubuntu 24.04 / 26.04 원클릭 배포(deploy.sh · 배포 zip) · Python 3.14 호환"
-  },
-  {
-   "version": "2.48.0",
-   "title": "What-If 고도화: 시간에 따른 영향 · 단일 장애점 순위 · 연속 검증(새 실패 알림) · 점검 보고서"
   }
  ]
 }

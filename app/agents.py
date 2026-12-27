@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections import deque
 from datetime import datetime
@@ -52,6 +53,13 @@ def _host(it: dict, peer: str) -> str:
         if v:
             return str(v).strip()
     return peer
+
+
+TOKEN_RX = re.compile(r"aiops_[A-Za-z0-9_-]{24,}")     # 2.66.0 설치 명령이 PowerShell 로그에 남아 우리 토큰이 로그로 되돌아오는 것 방지
+
+
+def _mask(s: str) -> str:
+    return TOKEN_RX.sub("aiops_(가림)", s) if "aiops_" in s else s
 
 
 def _ts(it: dict) -> float:
@@ -120,11 +128,11 @@ def normalize(it: dict, peer: str, sev_from_text) -> tuple[str, LogEvent | None,
             sev = norm_severity(lvl, "info")
         prov = str(it.get("ProviderName", ""))
         body = _text(it.get("Message")).strip() or " ".join(map(str, it.get("StringInserts") or []))
-        msg = f"EventID={it.get('EventID')} {prov}: {body}"
+        msg = _mask(f"EventID={it.get('EventID')} {prov}: {body}")
         attrs.update({k: it.get(k) for k in ("Channel", "ProviderName", "EventID", "EventRecordID", "Task", "Keywords", "UserID")
                       if it.get(k) not in (None, "")})
         if isinstance(it.get("StringInserts"), list):                               # 2.61.0 언어와 무관한 원본 값(로그인 IP·계정 해석)
-            attrs["SI"] = [str(x)[:300] for x in it["StringInserts"][:30]]
+            attrs["SI"] = [_mask(str(x)[:1000])[:300] for x in it["StringInserts"][:30]]
         return "windows", LogEvent(source=src, connector="agent", message=msg[:8000], severity=sev, host=host,
                                    entity=str(it.get("Channel", "")), kind="log", ts=_ts(it), attrs=attrs), meta
     if "MESSAGE" in it or "PRIORITY" in it:                                       # journald

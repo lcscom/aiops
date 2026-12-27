@@ -58,6 +58,22 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
             raise HTTPException(404, "로그를 받은 적 없는 서버입니다")
         return await HUB.win.detail(host, max(1, min(840, hours)))
 
+    @r.post("/api/security/windows/trust")
+    async def win_trust(request: Request):
+        """2.66.0 이 서버에 이 주소로 접속한 것은 본인이라고 표시·해제"""
+        b = await _json(request)
+        host = str(b.get("host") or "")
+        try:
+            ip = str(ipaddress.ip_address(str(b.get("ip") or "").strip()))
+        except ValueError:
+            raise HTTPException(400, "IP 주소가 아닙니다") from None
+        if host not in {h["host"] for h in (await HUB.win.overview())["hosts"]}:
+            raise HTTPException(404, "로그를 받은 적 없는 서버입니다")
+        on = b.get("on", True) is True
+        await HUB.win.set_trust(host, ip, on, who(request).get("user", ""))
+        await audit(request, "windows.trust", host, detail={"ip": ip, "on": on})
+        return {"ok": True}
+
     @r.get("/api/security/fortigate/device")
     async def forti_device(name: str = ""):
         """2.61.0 FortiGate 장비 전체 요약(설정·상태·점검)"""
