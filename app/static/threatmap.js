@@ -183,12 +183,13 @@
     const sp = a => { if (!a || a.length < 2) return ""; const m = Math.max(1, ...a); return `<svg viewBox="0 0 80 18" class="tm-mini" preserveAspectRatio="none"><polyline points="${a.map((v, i) => `${(i / (a.length - 1) * 80).toFixed(1)},${(17 - v / m * 15).toFixed(1)}`).join(" ")}"/></svg>`; };
     return card("NSX VM 트래픽 <small>세그먼트·VPC 서브넷</small>", `<div class="tm-nhead"><select class="tm-sel" data-nsub aria-label="IP 대역"><option value="">모든 IP 대역</option>${[...subs].sort((a, b) => b[1][1] - a[1][1]).map(([s, y]) => `<option value="${s}" ${st.nsub === s ? "selected" : ""}>${s} (VM ${y[0]})</option>`).join("")}</select>
         <input data-nq placeholder="VM·IP·세그먼트 검색" value="${esc(st.nq || "")}" aria-label="VM 검색"><span>VM 포트 <b>${n(F.length)}</b></span><span>수신 <b>${bps(sum("rx_bps"))}ps</b></span><span>송신 <b>${bps(sum("tx_bps"))}ps</b></span>${sum("dfw") ? `<span>DFW 차단 누적 <b>${n(sum("dfw"))}</b></span>` : ""}
-        <span class="small muted">${L.map(x => `${esc(x.connector)} ${x.ts ? ago(x.ts) : "수집 중"}${x.error ? ` · <span class="bad">${esc(x.error)}</span>` : ""}`).join(" / ")}</span></div>
+        <span class="small muted">${L.map(x => `${esc(x.connector)} ${x.ts ? `${x.source} · ${ago(x.ts)}` : "수집 중"}${x.error ? ` · <span class="bad">${esc(x.error)}</span>` : ""}`).join(" / ")}</span>${A.can("operate") ? '<button class="btn-sm" data-act="probe">NSX API 점검</button>' : ""}</div>
       <div class="tm-nsx"><div class="tm-nets">${nets.map(v => `<button data-nnet="${esc(v.path)}" class="${st.nnet === v.path ? "on" : ""}"><b>${esc(v.name)}</b><small>${esc([v.kind, v.vpc && `VPC ${v.vpc}`, v.cidr, v.vlan && `VLAN ${v.vlan}`].filter(Boolean).join(" · "))}</small><small>VM ${v.vms} · ↓${bps(v.rx_bps)}ps ↑${bps(v.tx_bps)}ps</small></button>`).join("")}</div>
       <div class="tm-scroll"><table class="tm-t"><thead><tr><th>VM</th><th>IP</th><th>세그먼트</th><th>수신</th><th>송신</th><th></th><th>추이</th><th>패킷/초</th><th>누적</th><th>드롭 / DFW</th><th>외부 통신(FortiGate)</th></tr></thead><tbody>
         ${F.slice(0, 200).map(v => `<tr><td><button class="tm-ip" data-port="${esc(v.path)}" data-conn="${esc(v.c)}" title="포트 상세 통계"><b>${esc(v.vm || v.port)}</b></button>${v.nic ? ` <small class="muted">${esc(v.nic.replace("Network adapter ", "NIC "))}</small>` : ""}${v.src === "vcenter" ? ' <span class="tm-src" title="NSX 통계를 읽지 못해 vCenter vNIC 통계로 표시">vCenter</span>' : ""}</td><td><code>${esc(v.ips.join(", ") || "-")}</code></td><td class="small">${esc(v.net)}</td>${v.ok === false && v.rx_bps == null ? '<td colspan="7" class="bad small">통계 조회 실패</td>' : `<td>${v.rx_bps == null ? "-" : bps(v.rx_bps) + "ps"}</td><td>${v.tx_bps == null ? "-" : bps(v.tx_bps) + "ps"}</td>
           <td><div class="tm-pbar stream tm-nbar"><i style="width:${(((v.rx_bps || 0) + (v.tx_bps || 0)) / mx * 100).toFixed(1)}%"></i></div></td><td>${sp(v.spark)}</td><td class="small">${v.rx_pps == null ? "-" : `${n(v.rx_pps)} / ${n(v.tx_pps)}`}</td><td class="small">${v.rx_total == null ? "-" : bytes(v.rx_total + v.tx_total)}</td><td class="small ${v.drops || v.dfw ? "warn" : ""}">${n(v.drops)} / ${n(v.dfw)}</td>`}
           <td class="small">${v.ext ? `세션 ${n(v.ext.n)} · ${esc((v.ext.own || []).map(c => `${c[0]} ${c[1]}`).slice(0, 3).join(", "))}` : ""}</td></tr>`).join("") || `<tr><td colspan="11">${vms.length ? "조건에 맞는 VM 이 없습니다" : "포트를 읽는 중"}</td></tr>`}</tbody></table></div></div>
+      ${L.some(x => x.rules.length || x.rules_error) ? `<details class="tm-items" ${st.nrul ? "open" : ""} data-nrul><summary>분산 방화벽(DFW) 규칙 적중 상위 ${L.reduce((a, x) => a + x.rules.length, 0)}</summary>${L.map(x => x.rules_error ? `<div class="bad">${esc(x.rules_error)}</div>` : `<table class="tm-t"><thead><tr><th>정책</th><th>규칙</th><th>적중</th><th>세션</th><th>전송량</th></tr></thead><tbody>${x.rules.slice(0, 20).map(r => `<tr><td>${esc(r.policy)}</td><td>${esc(r.rule)} <small class="muted">${esc(r.id || "")}</small></td><td>${n(r.hits)}</td><td>${n(r.sessions)}</td><td>${bytes(r.bytes)}</td></tr>`).join("")}</tbody></table>`).join("")}</details>` : ""}
       <div class="tm-foot">${ready ? "" : "속도는 두 번 읽은 차이로 계산해 30초쯤 뒤 표시 · "}NSX 포트 통계 1분 간격 · 수신/송신은 VM 기준(수신 = NSX Transmitted, 송신 = NSX Received) · VM 이름을 누르면 상세${F.length > 200 ? ` · 상위 200개만 표시(${n(F.length)}개)` : ""}</div>`, "tm-nsxcard");
   }
 
@@ -197,6 +198,14 @@
     const t = c.total || 0, C = 2 * Math.PI * 40, part = (v, off, cls) => t && v ? `<circle cx="52" cy="52" r="40" class="${cls}" stroke-dasharray="${(v / t * C).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-off / t * C).toFixed(2)}"/>` : "";
     return `<div class="tm-donut"><b>${title}</b><svg viewBox="0 0 104 104" role="img" aria-label="${title} ${fmt(t)}"><circle cx="52" cy="52" r="40" class="bg"/><g transform="rotate(-90 52 52)">${part(c.unicast, 0, "uni")}${part(c.mcast, c.unicast, "mc")}</g><text x="52" y="56" text-anchor="middle">${fmt(t)}</text></svg>
       <table><tbody><tr><td><i class="mc"></i>멀티캐스트·브로드캐스트</td><td>${fmt(c.mcast)}</td></tr><tr><td><i class="uni"></i>유니캐스트</td><td>${fmt(c.unicast)}</td></tr><tr><td>드롭</td><td class="${c.dropped && fmt === n ? "bad" : ""}">${fmt === n && c.dropped != null ? n(c.dropped) : "-"}</td></tr></tbody></table></div>`;
+  }
+  async function probe(b) {
+    b.disabled = true; b.textContent = "점검 중…"; let r;
+    try { r = await A.api("GET", "/api/security/nsx/probe"); } catch (e) { b.disabled = false; b.textContent = "NSX API 점검"; return A.fail("NSX API 점검", e); }
+    b.disabled = false; b.textContent = "NSX API 점검";
+    const bad = r.items.filter(i => !i.ok && !i.name.includes("(참고)")).length;
+    A.modal({title: `NSX API 점검 — ${r.connector}`, ok: "", cancel: "닫기", wide: true, html: `<div class="tm-ipd"><p>${bad ? `<b class="bad">${r.items.length}개 중 ${bad}개 실패</b>` : `<b>필요한 API 모두 정상</b>`} · 조회만 했으며 설정은 바꾸지 않았습니다.</p>
+      <table class="tm-t"><thead><tr><th>항목</th><th>결과</th><th>응답</th><th>시간</th></tr></thead><tbody>${r.items.map(i => `<tr><td><b>${esc(i.name)}</b><small class="tm-pt wrap">${i.method} ${esc(i.path)}</small></td><td class="${i.ok || i.name.includes("(참고)") ? "" : "bad"}">${i.ok ? "정상" : i.name.includes("(참고)") ? "미지원" : "실패"}</td><td class="small wrap">${esc(i.result)}</td><td>${n(i.ms)}ms</td></tr>`).join("")}</tbody></table></div>`});
   }
   async function portDetail(conn, path) {
     let r; try { r = await A.api("GET", `/api/security/nsx/port?connector=${encodeURIComponent(conn)}&path=${encodeURIComponent(path)}`); } catch (e) { return A.fail("포트 통계", e); }
@@ -506,6 +515,7 @@
       e.preventDefault();
       const act = a.dataset.act;
       if (act === "reload") load();
+      else if (act === "probe") probe(a);
       else if (act === "view") { st.view = st.view === "fg" ? "" : "fg"; render(); }
       else if (act === "rank") { st.rank = !st.rank; render(); }
       else if (act === "map-reset") { st.vb = null; render(); }
@@ -529,7 +539,7 @@
       else if (e.target.matches("[data-dev]")) { st.dev = e.target.value; render(); }
       else if (e.target.matches("[data-iface]")) { st.iface = e.target.value; render(); }
     });
-    b.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("tm-cfg")) st.edit = e.target.open; }, true);
+    b.addEventListener("toggle", e => { if (e.target.matches && e.target.matches("[data-nrul]")) st.nrul = e.target.open; if (e.target.classList && e.target.classList.contains("tm-cfg")) st.edit = e.target.open; }, true);
   }
 
   function showTab(k) {

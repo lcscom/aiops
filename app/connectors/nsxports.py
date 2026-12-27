@@ -20,7 +20,9 @@ from typing import Any
 API = "/policy/api/v1"
 MAX_PORTS = 2000
 EP = "/infra/sites/default/enforcement-points/default"
-VARIANTS: list[dict[str, str]] = [{"enforcement_point_path": EP}, {}, {"enforcement_point_path": EP, "source": "realtime"}, {"source": "realtime"}, {"source": "cached"}]
+# NSX 9.1.1 문서: source 를 생략하면 캐시 값, realtime 은 그 자리에서 수집. 공식 예시 요청은 enforcement_point_path 를 넣는다
+VARIANTS: list[dict[str, str]] = [{"enforcement_point_path": EP, "source": "realtime"}, {"enforcement_point_path": EP}, {"source": "realtime"}, {}]
+REALTIME_MAX = 400              # 포트가 이보다 많으면 NSX 부담을 줄이려 캐시 값(EP 만)을 쓴다
 
 
 def _err(r) -> str:
@@ -89,6 +91,11 @@ class NsxPorts:
         self.mode = ""
         self.failed = 0
         self.runs = 0
+        self.seconds = 0.0
+        self.stale = 0                                  # 이번에 갱신 시각이 그대로였던 포트
+        self.rules: list[dict] = []                     # 2.62.0 DFW 규칙 적중(5분)
+        self.rules_at = 0.0
+        self.rules_error = ""
         self.variant: dict[str, int] = {}               # 종류(infra·project·vpc) → 되는 요청 형식
         self.fallback: dict[str, tuple] = {}            # MAC → (수신, 송신 bps) vCenter 통계
         self.fallback_ts = 0.0
@@ -136,7 +143,8 @@ class NsxPorts:
     async def fetch(self, path: str, probe: bool = False) -> tuple[dict | None, str]:
         """포트 통계 1건. probe=True 면 안 되는 형식을 건너뛰며 되는 것을 찾아 기억"""
         k, first = _kind(path), ""
-        order = [self.variant.get(k, 0)] + ([i for i in range(len(VARIANTS)) if i != self.variant.get(k, 0)] if probe else [])
+        start = self.variant.get(k, 1 if len(self.ports) > REALTIME_MAX else 0)
+        order = [start] + ([i for i in range(len(VARIANTS)) if i != start] if probe else [])
         for i in order:
             r = await self.c.http.get(f"{API}{path}/statistics", params=VARIANTS[i] or None)
             if r.status_code < 300:
@@ -158,7 +166,7 @@ class NsxPorts:
         except Exception as e:  # noqa: BLE001
             self.error = f"{type(e).__name__}: {e}"[:160]
             raise
-        sem, now, rows, failed = asyncio.Semaphore(6), time.time(), {}, 0
+        sem, now, rows, failed, stale = asyncio.Semaphore(8), time.time(), {}, 0, 0
         codes: dict[str, int] = {}
         bad = lambda m: codes.__setitem__(m, codes.get(m, 0) + 1)   # noqa: E731
         tried: dict[str, int] = {}
@@ -183,6 +191,8 @@ class NsxPorts:
                     st = None
                     bad(type(e).__name__)
             t = time.time()
+            lu = _tot(st, "last_update_timestamp") / 1000 if st else 0          # 값이 만들어진 시각 — 조회 시각이 아니라 이걸로 나눠야 맞다
+            at = lu if 0 < t - lu < 3600 else t
             net, v = path.rsplit("/ports/", 1)[0], vif.get((p.get("attachment") or {}).get("id", ""), {})
             nm = p.get("display_name") or p.get("id", "")
             row = {"path": path, "net": net, "vm": v.get("vm") or (nm.split("@")[0].removesuffix(".vmx").split("/")[-1] if ".vmx@" in nm else ""), "port": nm, "ips": _ips(p, v), "mac": v.get("mac", ""),
@@ -192,12 +202,19 @@ class NsxPorts:
                 rows[path] = {**row, "ok": False}
                 return
             fw = st.get("dropped_by_firewall_packets") or {}
-            cur = (t, _tot(st.get("tx_bytes")), _tot(st.get("rx_bytes")), _tot(st.get("tx_packets")), _tot(st.get("rx_packets")))      # VM 기준
+            cur = (at, _tot(st.get("tx_bytes")), _tot(st.get("rx_bytes")), _tot(st.get("tx_packets")), _tot(st.get("rx_packets")))      # VM 기준
             row.update(ok=True, rx_total=cur[1], tx_total=cur[2], drops=_tot(st.get("rx_packets"), "dropped") + _tot(st.get("tx_packets"), "dropped"),
                        dfw=sum(int(x) for x in fw.values() if isinstance(x, (int, float)) and not isinstance(x, bool)) if isinstance(fw, dict) else 0)
             q = self.prev.get(path)
-            if q and 5 < t - q[0] < 900 and all(a >= b for a, b in zip(cur[1:], q[1:])):
-                dt = t - q[0]
+            if q and at - q[0] < 1 and cur[1:] == q[1:]:          # 캐시가 아직 갱신되지 않음 — 0 으로 보이지 않게 직전 속도 유지
+                nonlocal stale
+                stale += 1
+                old = self.rows.get(path) or {}
+                row.update({k: old.get(k) for k in ("rx_bps", "tx_bps", "rx_pps", "tx_pps")})
+                rows[path] = row
+                return
+            if q and 5 <= at - q[0] < 1800 and all(a >= b for a, b in zip(cur[1:], q[1:])):
+                dt = at - q[0]
                 row.update(rx_bps=(cur[1] - q[1]) * 8 / dt, tx_bps=(cur[2] - q[2]) * 8 / dt, rx_pps=(cur[3] - q[3]) / dt, tx_pps=(cur[4] - q[4]) / dt)
                 self.vm_series.setdefault(path, deque(maxlen=120)).append((round(t), round(row["rx_bps"]), round(row["tx_bps"])))
             self.prev[path] = cur
@@ -205,6 +222,12 @@ class NsxPorts:
         await asyncio.gather(*[one(k, p) for k, p in list(self.ports.items())])
         self.rows, self.failed = rows, failed
         self.runs += 1
+        self.stale, self.seconds = stale, round(time.time() - now, 1)
+        if self.seconds > 45 and 0 in self.variant.values():       # 실시간 조회가 주기를 못 따라가면 캐시 값으로
+            self.variant = {k: 1 if v == 0 else v for k, v in self.variant.items()}
+        if time.time() - self.rules_at > 300:
+            self.rules_at = time.time()
+            await self._rules()
         for d in (self.prev, self.vm_series):
             for k in [k for k in d if k not in self.ports]:
                 d.pop(k, None)
@@ -220,6 +243,66 @@ class NsxPorts:
             self.series.pop(n, None)
         self.ts = time.time()
         self.error = f"포트 {failed}개 NSX 통계 조회 실패 — {max(codes, key=codes.get) if codes else ''}" if failed else ""
+
+    async def _rules(self) -> None:
+        """분산 방화벽 규칙 적중 — GET {정책}/statistics (NSX 9.1.1 East West › Distributed Firewall › Statistics)"""
+        try:
+            code, pol = await self.c._paged(f"{API}/infra/domains/default/security-policies")
+            if code >= 300:
+                self.rules_error = f"정책 목록 HTTP {code}"
+                return
+            out, why = [], ""
+            for p in pol[:60]:
+                path = p.get("path") or f"/infra/domains/default/security-policies/{p.get('id')}"
+                r = await self.c.http.get(f"{API}{path}/statistics", params={"enforcement_point_path": EP})
+                if r.status_code >= 300:
+                    why = why or _err(r)
+                    continue
+                for ep in (r.json() or {}).get("results") or []:
+                    if not isinstance(ep, dict):
+                        continue
+                    st = ep.get("statistics")                                   # 버전에 따라 강제 지점별로 감싸거나 규칙을 바로 나열
+                    for x in (st.get("results") or []) if isinstance(st, dict) else ([ep] if "rule" in ep else []):
+                        out.append({"policy": p.get("display_name") or p.get("id"), "rule": str(x.get("rule") or x.get("internal_rule_id") or "").rsplit("/", 1)[-1], "id": x.get("internal_rule_id"),
+                                    "hits": _tot(x, "hit_count"), "bytes": _tot(x, "byte_count"), "sessions": _tot(x, "session_count")})
+            self.rules, self.rules_error = sorted(out, key=lambda x: (-x["hits"], -x["bytes"]))[:100], why if not out else ""
+        except Exception as e:  # noqa: BLE001
+            self.rules_error = f"{type(e).__name__}: {e}"[:160]
+
+    async def probe(self) -> list[dict[str, Any]]:
+        """2.62.0 이 NSX 에서 쓰는 API 를 하나씩 불러 결과를 그대로 보여 줌(모두 조회 · 목록 조회만)"""
+        seg = next((p for p in self.ports if _kind(p) == "infra"), "")
+        vpc = next((p for p in self.ports if _kind(p) == "vpc"), "")
+        ids = "/infra/settings/firewall/security/intrusion-services"
+        T = [("버전", "GET", "/api/v1/node/version", None), ("포트 검색", "GET", f"{API}/search/query", {"query": "resource_type:SegmentPort", "page_size": 1}), ("VPC 포트 검색", "GET", f"{API}/search/query", {"query": "resource_type:VpcSubnetPort", "page_size": 1}),
+             ("VM 인터페이스(VIF)", "GET", "/api/v1/fabric/vifs", {"page_size": 1}), ("VM 목록", "GET", "/api/v1/fabric/virtual-machines", {"page_size": 1})]
+        for nm, p in (("세그먼트 포트", seg), ("VPC 포트", vpc)):
+            if p:
+                T += [(f"{nm} 통계 — {lab}", "GET", f"{API}{p}/statistics", q) for lab, q in (("실시간", VARIANTS[0]), ("캐시", VARIANTS[1]), ("EP 없이(참고)", {}))]
+                T.append((f"{nm} 상태", "GET", f"{API}{p}/status", {"enforcement_point_path": EP}))
+        if seg:
+            T.append(("세그먼트 통계", "GET", f"{API}{seg.rsplit('/ports/', 1)[0]}/statistics", {"enforcement_point_path": EP}))
+        T += [("DFW 정책", "GET", f"{API}/infra/domains/default/security-policies", {"page_size": 1}), ("IDS/IPS 설정", "GET", f"{API}{ids}", None), ("IDS/IPS 탐지 요약", "POST", f"{API}{ids}/ids-summary", None), ("IDS/IPS 이벤트", "POST", f"{API}{ids}/ids-events", None),
+              ("전송 노드", "GET", f"{API}{EP}/host-transport-nodes", {"page_size": 1}), ("Tier-0", "GET", f"{API}/infra/tier-0s", None), ("알람", "GET", "/api/v1/alarms", {"page_size": 1})]
+        out = []
+        for lab, m, url, q in T:
+            t0 = time.time()
+            try:
+                r = await (self.c.http.post(url, json={"filters": []}, timeout=30) if m == "POST" else self.c.http.get(url, params=q, timeout=30))
+                j = r.json() if r.status_code < 300 else {}
+                note = ""
+                if r.status_code < 300 and isinstance(j, dict):
+                    if "rx_bytes" in j:
+                        lu = _tot(j, "last_update_timestamp") / 1000
+                        note = f"수신 {_tot(j.get('tx_bytes')):,} B · 송신 {_tot(j.get('rx_bytes')):,} B · 갱신 {f'{max(0, time.time() - lu):.0f}초 전' if lu else '시각 없음'}"
+                    elif "result_count" in j or "results" in j:
+                        note = f"{j.get('result_count', len(j.get('results') or []))}건"
+                    else:
+                        note = str(j.get("product_version") or j.get("node_version") or "")
+                out.append({"name": lab, "method": m, "path": url + ("?" + "&".join(f"{k}={v}" for k, v in q.items()) if q else ""), "ok": r.status_code < 300, "result": note if r.status_code < 300 else _err(r), "ms": round((time.time() - t0) * 1000)})
+            except Exception as e:  # noqa: BLE001
+                out.append({"name": lab, "method": m, "path": url, "ok": False, "result": f"{type(e).__name__}: {e}"[:160], "ms": round((time.time() - t0) * 1000)})
+        return out
 
     def _net(self, path: str) -> dict:
         x = self.nets.get(path) or {}
@@ -248,5 +331,5 @@ class NsxPorts:
             vms.append({**{k: r.get(k) for k in ("vm", "port", "nic", "rx_bps", "tx_bps", "rx_pps", "tx_pps", "rx_total", "tx_total", "drops", "dfw", "ok", "src")},
                         "ips": r["ips"] or (vm_ip or {}).get(r["vm"], []), "net": n["name"], "net_path": r["net"], "path": r["path"], "spark": [a + b for _, a, b in s]})
         vms.sort(key=lambda v: (-((v["rx_bps"] or 0) + (v["tx_bps"] or 0)), -((v["rx_total"] or 0) + (v["tx_total"] or 0))))
-        return {"connector": self.c.name, "ts": self.ts, "error": self.error, "mode": self.mode, "failed": self.failed, "ports": len(self.rows), "ready": any(r["rx_bps"] is not None for r in self.rows.values()),
+        return {"connector": self.c.name, "ts": self.ts, "error": self.error, "mode": self.mode, "failed": self.failed, "rules": self.rules[:30], "rules_error": self.rules_error, "source": "캐시" if self.variant and all(v in (1, 3) for v in self.variant.values()) else "실시간", "stale": self.stale, "seconds": self.seconds, "ports": len(self.rows), "ready": any(r["rx_bps"] is not None for r in self.rows.values()),
                 "nets": sorted(({**n, "series": [list(p) for p in self.series.get(p0) or []]} for p0, n in nets.items()), key=lambda n: -(n["rx_bps"] + n["tx_bps"])), "vms": vms[:1000]}

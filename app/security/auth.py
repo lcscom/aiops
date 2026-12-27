@@ -85,6 +85,7 @@ ROUTE_RULES: list[tuple[str, str, str]] = [
     ("GET", r"^/api/monitors", "view"), ("POST", r"^/api/monitors/preview$", "operate"), ("*", r"^/api/monitors", "operate"),
     ("*", r"^/api/security/feed", "settings"), ("POST", r"^/api/security/threats/block$", "settings"), ("DELETE", r"^/api/security/threats/block$", "settings"),   # 2.58.0
     ("POST", r"^/api/security/threats/cases/\d+/close$", "operate"),
+    ("GET", r"^/api/security/nsx/probe", "operate"),
     ("GET", r"^/api/security/", "view"), ("PUT", r"^/api/security/fortigate/config$", "settings"),
     ("PUT", r"^/api/security/dashboard/config$", "settings"), ("POST", r"^/api/security/geoip$", "settings"), ("DELETE", r"^/api/security/geoip$", "settings"),
     ("GET", r"^/api/ai(/|$)", "view"), ("POST", r"^/api/ai/providers/test$", "settings"), ("POST", r"^/api/ai/", "operate"),

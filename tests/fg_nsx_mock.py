@@ -45,10 +45,13 @@ def nsx(p,q):
     L=lambda r:{"results":r,"result_count":len(r)}
     if p=="/policy/api/v1/search/query":
         return L({"SegmentPort":SP,"VpcSubnetPort":VP,"Segment":[seg("seg-test","10.10.135.1/24"),seg("seg-avi-data","10.10.136.1/24")],"VpcSubnet":[{"id":"app","display_name":"app","path":"/orgs/default/projects/shop/vpcs/shop-vpc/subnets/app","ip_addresses":["172.30.1.0/24"]}]}.get(q["query"][0].split(":")[1],[]))
+    if p.endswith("/security-policies/app/statistics"):
+        return L([{"enforcement_point":"default","statistics":{"results":[{"internal_rule_id":"3052","rule":"/infra/domains/default/security-policies/app/rules/allow-web","hit_count":91234,"byte_count":88000000,"session_count":31},{"internal_rule_id":"2","rule":"default","hit_count":12,"byte_count":900}]}}])
     if p.endswith("/statistics"):
         if NEED_EP and "enforcement_point_path" not in q: return 400
         i=int(unquote(p).split("/")[-2][-8:]); t=time.time()-T0+50; f=1+(i%6)**3
         return {"rx_bytes":{"total":int(t*9e4*f),"dropped":0},"tx_bytes":{"total":int(t*3e4*f),"multicast_broadcast":int(t*900)},"rx_packets":{"total":int(t*90*f),"dropped":0},"tx_packets":{"total":int(t*40*f),"dropped":0},"dropped_by_firewall_packets":{"ipv4":i*3},"dropped_by_security_packets":{"bpdu_filter_dropped":0,"dhcp_client_dropped_ipv4":2,"dhcp_server_dropped_ipv4":0,"spoof_guard_dropped":[{"packet_type":"IPV4","counter":4},{"packet_type":"ARP","counter":0}]},"last_update_timestamp":int(time.time()*1000)}
+    if p=="/policy/api/v1/infra/domains/default/security-policies": return L([{"id":"app","display_name":"App","path":"/infra/domains/default/security-policies/app"}])
     if p=="/api/v1/fabric/vifs": return L([{"lport_attachment_id":x["attachment"]["id"],"owner_vm_id":n,"device_key":"4000","mac_address":"00:50:56:00:00:%02x"%i,"device_name":"Network adapter 1","ip_address_info":[{"ip_addresses":[("172.30.1." if (n,i) in VPC else "10.10.135.")+str(i)]}]} for x,(n,i) in zip(SP+VP,VMS+VPC)])
     if p=="/api/v1/fabric/virtual-machines": return L([{"external_id":n,"display_name":n} for n,_ in VMS+VPC])
     return L([])

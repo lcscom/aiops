@@ -135,3 +135,56 @@ def test_nsx_ports_do_not_wait_for_connector_interval():
     c._ports_at -= 16
     c.tick_ports()
     assert len(calls) == 2
+
+
+def _pc(answers):
+    """요청마다 (rx, tx, last_update ms) 를 돌려주는 NSX — 받은 쿼리도 기록"""
+    import httpx
+    from test_v2590_forti_nsx import _nsx
+    c, seen = _nsx(), []
+
+    def h(req):
+        seen.append(dict(req.url.params))
+        rx, tx, lu = answers(seen[-1])
+        return httpx.Response(200, json={"rx_bytes": {"total": rx}, "tx_bytes": {"total": tx}, "rx_packets": {"total": 1}, "tx_packets": {"total": 1}, "last_update_timestamp": lu})
+    real = c._http._transport.handler
+    mk = lambda: httpx.AsyncClient(base_url="https://n", transport=httpx.MockTransport(lambda r: h(r) if "/ports/" in r.url.path and r.url.path.endswith("/statistics") else real(r)))   # noqa: E731
+    return c, seen, mk
+
+
+def test_port_stats_ask_realtime_and_use_nsx_timestamp():
+    """NSX 9.1.1: source 생략 = 캐시. 속도는 조회 간격이 아니라 last_update_timestamp 간격으로"""
+    now = time.time()
+    st = {"v": (1000, 2000, int((now - 60) * 1000))}
+    c, seen, mk = _pc(lambda q: st["v"])
+
+    async def run():
+        c._http = mk()
+        await c.ports.collect()
+    asyncio.run(run())
+    assert seen[0] == {"enforcement_point_path": "/infra/sites/default/enforcement-points/default", "source": "realtime"}
+    st["v"] = (1000 + 30_000, 2000 + 60_000, int(now * 1000))                 # NSX 기준 60초 동안 늘어난 값
+    asyncio.run(run())
+    r = next(iter(c.ports.rows.values()))
+    assert abs(r["rx_bps"] - 8000) < 50 and abs(r["tx_bps"] - 4000) < 50       # VM 기준: 수신 = NSX tx
+    asyncio.run(run())                                                         # 갱신되지 않은 값 — 0 이 아니라 직전 속도
+    r = next(iter(c.ports.rows.values()))
+    assert abs(r["rx_bps"] - 8000) < 50 and c.ports.stale == 7
+
+
+def test_many_ports_use_cached_and_probe_lists_everything():
+    from app.connectors import nsxports as N
+    c, seen, mk = _pc(lambda q: (1, 1, 0))
+    old, N.REALTIME_MAX = N.REALTIME_MAX, 3
+    try:
+        async def run():
+            c._http = mk()
+            await c.ports.collect()
+            return await c.ports.probe()
+        items = asyncio.run(run())
+    finally:
+        N.REALTIME_MAX = old
+    assert "source" not in seen[0]
+    names = [i["name"] for i in items]
+    assert "세그먼트 포트 통계 — 실시간" in names and "VPC 포트 통계 — 캐시" in names and any("시각 없음" in i["result"] for i in items)
+    assert c.ports.rules[0]["rule"] == "allow-web" and c.ports.rules[0]["hits"] == 91234

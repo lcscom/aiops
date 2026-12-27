@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.61.0",
- "created": "2026-12-27T22:32:03+0900",
- "sha256": "062a0359ae7e80a1b8200fa77e2cd8f10ee7289f98762f6faa1ef65186b5d2de",
- "size": 66550830,
+ "version": "2.62.0",
+ "created": "2026-12-27T22:44:50+0900",
+ "sha256": "a4d1c314325d99a3fc635f3fa9920867bf0783889cb51522751fbf0bb6a06c53",
+ "size": 66555022,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.61.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.62.0.tgz.part00",
    "size": 26214400,
-   "sha256": "12f6fab171ff3b6c198bac216bef831aaad0763d151db9da1a2905d34bb0dff9"
+   "sha256": "a35e1cfd28cb332ed85684a220d2d4b47be07b5ff8b678332d37078a42fd176c"
   },
   {
-   "name": "vcf-aiops-patch-2.61.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.62.0.tgz.part01",
    "size": 26214400,
-   "sha256": "c3021a1139c99ae7d40fc87364613caa350ba6375095d55e352c726ec6c53004"
+   "sha256": "9ffd54f449d7f4814ceee1f9a59ab43ec26ec0ace0ad770d51a09944a87419d8"
   },
   {
-   "name": "vcf-aiops-patch-2.61.0.tgz.part02",
-   "size": 14122030,
-   "sha256": "809a728d98628b5f261a82d6e478e863b26947f3dcb8e6235ea25dfdc6535dc2"
+   "name": "vcf-aiops-patch-2.62.0.tgz.part02",
+   "size": 14126222,
+   "sha256": "030b00ade5ca883643f0ce629f0515a6217272d688f04f7371f21a15131ef92b"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.62.0",
+   "title": "NSX 9.1.1 API 재검토: 실시간 통계·정확한 속도·DFW 규칙 적중·API 점검"
+  },
   {
    "version": "2.61.0",
    "title": "Windows 로그인·침입 관제·FortiGate 장비 전체·NSX 속도 표시 수정"
@@ -99,10 +103,6 @@
   {
    "version": "2.45.1",
    "title": "VM 액티비티: 누가·어디서(IP)·무엇으로 실행했는지"
-  },
-  {
-   "version": "2.45.0",
-   "title": "AIOps 인사이트: 원인 추정 · 직전 변경 · 전조 학습 · 피드백 학습"
   }
  ]
 }

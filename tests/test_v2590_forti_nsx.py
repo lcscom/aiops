@@ -167,7 +167,7 @@ def test_nsx_list_fallback_without_search():
 def test_nsx_400_finds_working_request_and_reports_reason():
     """2.60.0 enforcement_point_path 를 요구하는 NSX — 되는 형식을 찾고, 모두 안 되면 NSX 문구를 보여 줌"""
     c = _nsx()
-    c.ports.variant = {"infra": 1, "vpc": 1}                               # 처음엔 안 되는 형식
+    c.ports.variant = {"infra": 3, "vpc": 3}                               # 처음엔 안 되는 형식
     asyncio.run(c.ports.collect())
     assert c.ports.variant == {"infra": 0, "vpc": 0} and not c.ports.error
     c = _nsx()

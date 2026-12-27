@@ -71,6 +71,15 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
             v["vm"] = (inv.get(v["map"].split("-")[0].split(",")[0].strip()) or inv.get(v["ext"]) or {}).get("vm", "")
         return {**d, "names": [x.status.get("hostname") or x.name for x in cs]}
 
+    @r.get("/api/security/nsx/probe")
+    async def nsx_probe(connector: str = ""):
+        """2.62.0 NSX API 점검 — 사용 중인 조회 API 를 하나씩 호출해 코드·오류·응답 시간을 보여 줌"""
+        cs = [c for c in HUB.e.connectors if getattr(c, "type", "") == "nsx" and getattr(c, "ports", None)]
+        c = next((c for c in cs if c.name == connector), cs[0] if cs else None)
+        if not c:
+            raise HTTPException(404, "접속된 NSX 커넥터가 없습니다")
+        return {"connector": c.name, "items": await asyncio.wait_for(c.ports.probe(), 240)}
+
     @r.get("/api/security/nsx/port")
     async def nsx_port(connector: str, path: str):
         """2.60.0 포트 하나의 상세(NSX Port Statistics 와 같은 항목) — 수집 중인 포트만"""

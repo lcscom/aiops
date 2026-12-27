@@ -195,6 +195,7 @@
 | FortiGate 전 항목·NSX VM 트래픽(2.59.0) | FortiGate REST 로 트래픽·세션·정책·IPS·VPN·로그를 모두 수집해 관제 대시보드 표시, 빠진 로그 설정 안내, NSX 모든 세그먼트·VPC 서브넷의 VM 별 대역폭·DFW 차단 |
 | 외부 IP 사업자 판별·NSX 포트 상세(2.60.0) | 외부 IP 를 Cloudflare·AWS·Azure·통신사와 리전으로 표시(오프라인), 사업자별 전송량, 공용 인프라 차단 방지, NSX Port Statistics 상세 |
 | Windows 로그인·침입·FortiGate 장비(2.61.0) | 서버별 로그인 성공·실패·접속 중·공격 IP·계정/서비스 변경과 침입 의심 판정, 공인 IP VM 자동 발견, FortiGate 상태·설정·위험 점검 한 화면 |
+| NSX 실시간 통계·API 점검(2.62.0) | 포트 통계를 실시간으로 요청하고 NSX 갱신 시각 기준으로 속도 계산, DFW 규칙 적중 상위, 사용 중인 NSX API 를 하나씩 점검하는 표 |
 
 ## 13. 인프라 점검·성능 SLI·인벤토리
 

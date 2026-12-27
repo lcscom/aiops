@@ -5668,5 +5668,8 @@ window.AIOPS_I18N_EN = {
 "로그인 실패(24시간)": "Failed logins (24h)",
 "계정·서비스·보안 변경": "Account, service, security changes",
 "방화벽·IPS 가 본 이 서버": "This server as seen by firewall/IPS",
-"라이선스·시그니처": "Licenses and signatures"
+"라이선스·시그니처": "Licenses and signatures",
+"NSX API 점검": "Check NSX APIs",
+"적중": "Hits",
+"응답": "Response"
 };
