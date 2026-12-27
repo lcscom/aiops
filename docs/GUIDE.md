@@ -1881,6 +1881,7 @@ VM 에 공인 IP 가 바로 붙어 있으면 트래픽이 FortiGate 를 지나�
 
 - 파일: `C:\ProgramData\aiops-autoblock` (관리자만 수정), 작업 이름 `AIOps AutoBlock`, 방화벽 규칙 `AIOps AutoBlock n`
 - 옵션: `-Max 3 -WindowHours 24 -Days 7 -KnownMax 10 -Allow <IP,IP> -NoSubnet`
+- 설치 뒤 새 원격 창으로 접속을 확인하고 `-Keep` 을 실행해야 확정됩니다(2.69.1). 하지 않으면 10분쯤 뒤 저절로 풀립니다.
 - 본인이 처음 쓰는 주소에서 3번 틀리면 막힙니다. vCenter 콘솔이나 내부 대역에서 `-Unblock <IP>` 로 푸십시오.
 - IP 를 바꿔 가며 1~2번씩만 시도하는 공격은 막지 못합니다. NLA 와 긴 비밀번호를 함께 쓰십시오.
 

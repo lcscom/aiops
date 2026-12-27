@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.69.0",
- "created": "2026-12-27T23:55:39+0900",
- "sha256": "63203d0bb0c6d9c207bfbc72b3fc11a0b06a7a33d9a24f46d6d676bac9207c18",
- "size": 66583889,
+ "version": "2.69.1",
+ "created": "2026-12-28T00:11:44+0900",
+ "sha256": "a3184c56eac3b4ff035338136fe942c3837cb70358fadfc118ce459e9331937a",
+ "size": 66583699,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.69.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.69.1.tgz.part00",
    "size": 26214400,
-   "sha256": "08ad8a787f48cbfef6b460c27bfaa1a7afbe2480200e349305e8289b62bbece9"
+   "sha256": "1ba8b427d5e86d516e1b73648ea398df6c44520b19291664f7181d42b9e7cbda"
   },
   {
-   "name": "vcf-aiops-patch-2.69.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.69.1.tgz.part01",
    "size": 26214400,
-   "sha256": "57e260784eeaa8ca7dffecc7f2841a2460a5fa82de622e0887ac41c2f0d53e6e"
+   "sha256": "f8f19ff0af1d9a877714d13b915e7d4e64f67d2c7e11af234029eed61acb3ed9"
   },
   {
-   "name": "vcf-aiops-patch-2.69.0.tgz.part02",
-   "size": 14155089,
-   "sha256": "e10b603344f168e1b7058534ad39d11577905a658366d1a95694ef34134fcb93"
+   "name": "vcf-aiops-patch-2.69.1.tgz.part02",
+   "size": 14154899,
+   "sha256": "798f5aa53b38b02a474c07235f8148845474f2e9d0663cb7a2d9211800158d86"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.69.1",
+   "title": "자동 차단이 본인 주소를 막을 수 있던 문제 수정"
+  },
   {
    "version": "2.69.0",
    "title": "Windows 로그인 실패 IP 자동 차단"
@@ -99,10 +103,6 @@
   {
    "version": "2.51.0",
    "title": "현장 센서 고도화: 통신 끊김 버퍼·경보음 감지·온도 급상승·경보 자동 사진·출입 감지·클러스터 상관"
-  },
-  {
-   "version": "2.50.0",
-   "title": "현장 센서: 안 쓰는 안드로이드 폰을 감시 소스로(온도·습도·소리·진동·위치·사진)"
   }
  ]
 }
