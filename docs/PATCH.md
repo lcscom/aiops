@@ -37,7 +37,7 @@ OVA 를 다시 배포하지 않고, 이미 운영 중인 VCF AIops(OVA·`install
 
 ```bash
 sudo vcf-aiopsctl trust-key add vcf-aiops-2026-12.pub --name vcf-aiops-2026-12   # 표시되는 지문이 위 값과 같을 때만 yes
-sudo vcf-aiopsctl patch vcf-aiops-patch-2.55.0.tgz                               # 또는 웹 콘솔 › 시스템·패치
+sudo vcf-aiopsctl patch vcf-aiops-patch-<버전>.tgz                               # 또는 웹 콘솔 › 시스템·패치
 ```
 
 - 추가한 키는 지우지 마세요. 2.54.0 이하로 롤백하면 설치본 키가 옛 키로 돌아가 다시 필요합니다.

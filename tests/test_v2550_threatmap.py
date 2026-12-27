@@ -374,7 +374,7 @@ def test_api_config_and_geoip_upload(tmp_path):
     r = c.post("/api/security/geoip", content=W.build(NETS, 24), headers={**H, "content-type": "application/octet-stream"}).json()
     assert r["geoip"]["type"] == "Test-Country" and h.geo.country("45.3.3.3") == "US"
     d = c.get("/api/security/dashboard?minutes=99999", headers=H).json()
-    assert d["minutes"] == 1440 and d["map"]["geoip"]["loaded"]
+    assert d["minutes"] == 7 * 1440 and d["map"]["geoip"]["loaded"]
     assert c.delete("/api/security/geoip", headers=H).json()["ok"] and h.geo.db is None
     assert saved["audit"] == ["threatmap.config", "threatmap.geoip", "threatmap.geoip_delete"]
 

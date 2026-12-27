@@ -149,6 +149,14 @@ th{{background:#fafafa;font-weight:600;font-size:12px}}.r{{text-align:right;font
             out["lifecycle"] = life
         except Exception as e:  # noqa: BLE001
             out["lifecycle"] = {"error": f"{type(e).__name__}: {e}"[:160]}
+        th = getattr(self.e, "threats", None)                 # 2.56.0 외부 위협(방화벽·IPS)
+        if th is not None:
+            try:
+                rp = await asyncio.wait_for(th.hist.report(since, until), 60)
+                if rp:
+                    out["threats"] = rp
+            except Exception as e:  # noqa: BLE001
+                out["threats"] = {"error": f"{type(e).__name__}: {e}"[:160]}
         sn = getattr(self.e, "sensors", None)                 # 2.54.0 현장 센서 환경 요약(등록된 폰이 있을 때만)
         if sn is not None:
             try:
@@ -211,6 +219,26 @@ th{{background:#fafafa;font-weight:600;font-size:12px}}.r{{text-align:right;font
                          + (f"<table style='margin-top:8px'><tr><th>시각</th><th>대상</th><th>항목</th><th>변경</th></tr>{dr_}</table>" if dr_ else "<p>이 기간 기록된 구성 변경이 없습니다.</p>")
                          + (f"<table style='margin-top:8px'><tr><th>구성요소</th><th>범위</th><th>버전</th><th>지원 종료</th><th class=r>남은 일</th></tr>{vr}</table>" if vr else "")
                          + "</section>")
+        th = x.get("threats") or {}
+        if th.get("now"):
+            nw, pv = th["now"], th.get("prev")
+            dl = lambda k: "" if not pv or not pv[k] else f" ({(nw[k] - pv[k]) / pv[k] * 100:+.0f}%)"  # noqa: E731
+            tb = lambda head, rows: f"<table><tr>{head}</tr>{rows}</table>" if rows else ""  # noqa: E731
+            where = lambda t: t.get("vm") or {"internal": "내부 장비", "public": "공인 IP"}.get(t["kind"], "")  # noqa: E731
+            parts.append(
+                f"<section><h2>외부 위협(방화벽·IPS) <small>차단 {nw['block']:,}{dl('block')} · 통과한 탐지 {nw['alert']:,}{dl('alert')}"
+                f"{' · 괄호는 바로 앞 같은 길이 기간 대비' if pv else ' · 비교할 이전 기간 자료 없음'}</small></h2>"
+                + tb("<th>나라</th><th class=r>차단</th><th class=r>통과한 탐지</th>",
+                     "".join(f"<tr><td>{e(c['cc'])}</td><td class=r>{c['block']:,}</td><td class=r>{c['alert']:,}</td></tr>" for c in th["countries"]))
+                + tb("<th>서명(통과 많은 순)</th><th>SID</th><th class=r>탐지</th><th class=r>차단</th><th class=r>통과</th>",
+                     "".join(f"<tr><td>{e(r['sig'])}</td><td>{r['sid']}</td><td class=r>{r['n']:,}</td><td class=r>{r['blocked']:,}</td><td class=r><b>{r['n'] - r['blocked']:,}</b></td></tr>" for r in th["signatures"]))
+                + (f"<p><small>아래 표적·출발지는 최근 {th['detail_days']:g}일 자료입니다.</small></p>" if th.get("detail_partial") else "")
+                + tb("<th>표적·내부 발신</th><th>IP</th><th>방향</th><th class=r>차단</th><th class=r>통과한 탐지</th><th class=r>상대 IP 수</th><th>포트</th>",
+                     "".join(f"<tr><td>{e(where(t))}</td><td>{e(t['peer'])}</td><td>{'들어옴' if t['dir'] == 'in' else '<b>나감</b>'}</td><td class=r>{t['block']:,}</td><td class=r>{t['alert']:,}</td>"
+                             f"<td class=r>{t['ips']:,}</td><td>{e(', '.join(t['ports']))}</td></tr>" for t in th["targets"]))
+                + tb("<th>출발지 IP</th><th>나라</th><th class=r>차단</th><th class=r>통과한 탐지</th><th class=r>활동 일수</th><th>서명</th>",
+                     "".join(f"<tr><td>{e(r['ip'])}</td><td>{e(r['cc'] or '?')}</td><td class=r>{r['block']:,}</td><td class=r>{r['alert']:,}</td><td class=r>{r['days']}</td><td>{e(r['sig'] or '')}</td></tr>" for r in th["ips"]))
+                + "</section>")
         sn = x.get("sensors") or {}
         if sn.get("items"):
             t = sn["totals"]

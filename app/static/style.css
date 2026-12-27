@@ -1925,10 +1925,10 @@ input.cc-dirty,select.cc-dirty{outline:2px solid #d9a400;outline-offset:1px}
 .tm-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .tm-srcs{display:flex;gap:4px;flex-wrap:wrap}.tm-src{font-size:11.5px;padding:1px 8px;border-radius:10px;border:1px solid var(--line);color:var(--muted);background:#fff}
 .tm-src.on{border-color:#7fae6b;color:#2f6a1d;background:#f1f8ec}.tm-src.on::before{content:"● ";color:#5fa640}
-.tm-grid{display:grid;grid-template-columns:minmax(220px,.72fr) minmax(300px,1.05fr) minmax(320px,1fr);grid-template-areas:"c1 ips traf" "map map blk";gap:10px;align-items:stretch}
+.tm-grid{display:grid;grid-template-columns:minmax(220px,.72fr) minmax(300px,1.05fr) minmax(320px,1fr);grid-template-areas:"c1 ips traf" "map map blk" "hist hist hist";gap:10px;align-items:stretch}
 .tm-col1{grid-area:c1;display:flex;flex-direction:column;gap:10px}.tm-ipscard{grid-area:ips}.tm-trafcard{grid-area:traf}.tm-mapcard{grid-area:map}.tm-blkcard{grid-area:blk}
-@media (max-width:1200px){.tm-grid{grid-template-columns:1fr 1fr;grid-template-areas:"c1 ips" "traf traf" "map map" "blk blk"}}
-@media (max-width:760px){.tm-grid{grid-template-columns:1fr;grid-template-areas:"c1" "ips" "traf" "map" "blk"}}
+@media (max-width:1200px){.tm-grid{grid-template-columns:1fr 1fr;grid-template-areas:"c1 ips" "traf traf" "map map" "blk blk" "hist hist"}}
+@media (max-width:760px){.tm-grid{grid-template-columns:1fr;grid-template-areas:"c1" "ips" "traf" "map" "blk" "hist"}}
 .tm-card{background:#fff;border:1px solid #ead8cf;border-radius:3px;padding:8px 12px 10px;display:flex;flex-direction:column;min-width:0;box-shadow:0 1px 0 #efe3dc}
 .tm-card>h4{margin:0 0 8px;font-size:14px;font-weight:600;color:#3a2a22;text-align:center;position:relative;padding-bottom:6px}
 .tm-card>h4::after{content:"";position:absolute;left:12%;right:12%;bottom:0;height:1px;background:#b8603a}
@@ -1998,3 +1998,9 @@ i.sw.rules,.tm-pbar.rules i{background:#c0472a}i.sw.flow_drop,.tm-pbar.flow_drop
 .tm-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}.tm-form label{display:flex;flex-direction:column;font-size:12px;gap:2px}.tm-form .wide{grid-column:span 2}
 .tm-geo{margin-top:10px;font-size:12.5px;border-top:1px solid #f0e6e0;padding-top:8px}
 .tm-card .tm-state{color:#fff}
+/* 2.56.0 위협 이력·공격 IP 상세 */
+.tm-histcard{grid-area:hist}.tm-hhead{display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:13px;margin-bottom:6px}.tm-hhead b{font-size:16px}.tm-hhead .small b{font-size:12.5px}.tm-hhead .btn-sm{margin-left:auto}
+.tm-bb{fill:#d9772b;opacity:.75}.tm-ba{fill:#c62828}
+.tm-ip{border:0;background:none;padding:0;font-family:var(--mono);font-size:12px;color:#0065ab;cursor:pointer;text-decoration:underline dotted}
+.tm-hist2{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}.tm-hist2 table{table-layout:auto}.tm-hist2 td:first-child{white-space:normal}.tm-hist2 td.small{white-space:normal}.tm-rank td.wrap{white-space:normal}@media (max-width:1000px){.tm-hist2{grid-template-columns:1fr}.tm-histcard,.tm-blist{overflow-x:auto}}
+.tm-ipd h5{margin:12px 0 4px;font-size:13px}.tm-blist{max-height:50vh;overflow:auto}

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import ipaddress
 import json
 import os
 import time
@@ -52,6 +53,12 @@ DEFAULTS: dict[str, Any] = {
     "scan_ports": 50,              # filterlog: 1분에 한 출발지가 차단된 목적지 포트 수 — 포트 스캔 의심
     "nsx_interval": 120,
     "nsx_enabled": True,
+    # 2.56.0
+    "history_days": 7,             # 공격 IP·표적 이력 보관(나라·서명 합계는 35일)
+    "allow_ips": [],               # 차단 목록에서 항상 뺄 IP·대역(협력사·모니터링 등)
+    "surge_enabled": True,         # 급증 경보 — 최근 60분이 평소 시간당 중앙값의 surge_factor 배 이상
+    "surge_factor": 3.0,
+    "surge_min": 100,              # 이 건수 미만이면 배수와 상관없이 울리지 않음
 }
 REASONS = [("rules", "서명 직접 차단", ("rules", "threshold_detection_filter")),
            ("flow_drop", "차단 연결 후속", ("flow_drop",)),
@@ -134,12 +141,15 @@ class ThreatHub:
         self.nsx: dict[str, dict] = {}
         self.portal_cc: dict[str, str] = {}
         self.stats: Counter = Counter()
+        from .threathist import ThreatHistory
+        self.hist = ThreatHistory(self)                      # 2.56.0 이력·상세·표적·급증·차단 목록
 
     def configure(self, cfg: dict) -> None:
         c = {**DEFAULTS, **{k: v for k, v in (cfg or {}).items() if k in DEFAULTS and v is not None}}
         for k in ("home_lat", "home_lon"):
             c[k] = max(-90.0 if k == "home_lat" else -180.0, min(90.0 if k == "home_lat" else 180.0, _num(c[k])))
-        for k, lo, hi in (("map_min", 1, 10000), ("alert_dedupe", 10, 86400), ("scan_ports", 5, 65535), ("nsx_interval", 30, 3600)):
+        for k, lo, hi in (("map_min", 1, 10000), ("alert_dedupe", 10, 86400), ("scan_ports", 5, 65535), ("nsx_interval", 30, 3600),
+                          ("history_days", 1, 90), ("surge_min", 1, 10_000_000)):
             try:
                 c[k] = max(lo, min(hi, int(c[k])))
             except (TypeError, ValueError):
@@ -151,6 +161,17 @@ class ThreatHub:
         c["home_label"] = str(c.get("home_label") or "본사")[:40]
         c["suricata_store"] = c["suricata_store"] if c["suricata_store"] in ("security", "all") else "security"
         c["nsx_enabled"] = bool(c.get("nsx_enabled"))
+        c["surge_enabled"] = bool(c.get("surge_enabled"))
+        c["surge_factor"] = max(1.5, min(100.0, _num(c["surge_factor"]) or 3.0))
+        al = c.get("allow_ips") or []
+        nets = []
+        for x in (al.replace(",", " ").split() if isinstance(al, str) else al):
+            try:
+                nets.append(ipaddress.ip_network(str(x).strip(), strict=False))
+            except ValueError:
+                continue
+        self.allow_nets = nets[:500]
+        c["allow_ips"] = [str(n) for n in self.allow_nets]
         self.cfg = c
 
     # ---------------------------------------------------------------- 공통 기록
@@ -179,6 +200,7 @@ class ThreatHub:
             m["sig"] = sig[:160]
         if dev:
             m["dev"] = dev[:80]
+        self.hist.add(ip, KIND_IDX[kind], n, src, m.get("cc", ""), sig)
 
     @staticmethod
     def _merge(dst: dict, src: dict) -> None:
@@ -244,6 +266,7 @@ class ThreatHub:
                 self._roll(now)
                 if any(getattr(c, "demo", False) for c in getattr(self.e, "connectors", [])):
                     self.demo_tick(now)
+                await self.hist.tick(now)
                 if self.cfg["nsx_enabled"] and now - last_nsx >= self.cfg["nsx_interval"]:
                     last_nsx = now
                     await self.poll_nsx()
@@ -291,6 +314,9 @@ class ThreatHub:
             if r.get("src") and not internal(r["src"]):
                 self.scan.setdefault(r["src"], set()).add(r.get("dport", ""))
         self.record(rem, "block" if blk else "allow", "filterlog", dev=host)
+        if blk and not internal(rem):
+            inb = rem == r.get("src")
+            self.hist.pair(rem, r.get("dst", "") if inb else r.get("src", ""), r.get("dport"), inb, 0)
         self.stats["filterlog"] += 1
         return None
 
@@ -319,6 +345,12 @@ class ThreatHub:
         sevn = int(_num(a.get("severity")) or 3)
         now = time.time()
         self.record(rem, "block" if blocked else "alert", "suricata", sig=sig, dev=host)
+        self.hist.sig("suricata", sid, sig, sevn, 1, int(blocked))
+        s_ip, d_ip = str(j.get("src_ip") or ""), str(j.get("dest_ip") or "")
+        inbound = rem == s_ip
+        local = d_ip if inbound else s_ip
+        if rem and not internal(rem):
+            self.hist.pair(rem, local, j.get("dest_port"), inbound, 0 if blocked else 1)
         k = ("suricata", sid)
         r = self.sigs.get(k)
         if r is None:
@@ -360,6 +392,14 @@ class ThreatHub:
         cc = (self.meta.get(rem) or {}).get("cc")
         if cc:
             attrs["country"] = cc
+        if rem and not internal(rem):
+            attrs["direction"] = "inbound" if inbound else "outbound"
+            if not inbound:                                 # 내부 → 외부 탐지는 감염·유출 의심이라 따로 알아보게
+                msg += " · 내부에서 나가는 통신"
+        vm = self.hist.vm_index().get(local)
+        if vm:
+            attrs["vm"] = vm["vm"]
+            msg += f" · VM {vm['vm']}"
         if not blocked and sevn <= 2:
             attrs["force_anomaly"] = 1                      # 막지 못한 고·중위험 탐지만 이상징후 후보
         else:
@@ -432,6 +472,14 @@ class ThreatHub:
                 for i, ip in enumerate(rems[:10]):
                     self.record(ip, "block" if blocked else "alert", "nsx", n=max(1, delta // max(1, len(rems[:10]))) if i == 0 else 1,
                                 sig=str(sm.get("name") or ""), dev=name)
+                self.hist.sig("nsx", sid, str(sm.get("name") or f"SID {sid}"),
+                              {"CRITICAL": 1, "HIGH": 1, "MEDIUM": 2}.get(str(sm.get("signature_severity") or sm.get("severity") or "").upper(), 3), delta, delta if blocked else 0)
+                for f in flows[:10]:
+                    if isinstance(f, dict) and f.get("source_ip") and f.get("destination_ip"):
+                        fs, fd = str(f["source_ip"]), str(f["destination_ip"])
+                        rm = self._remote(fs, fd)
+                        if not internal(rm):
+                            self.hist.pair(rm, fd if rm == fs else fs, f.get("destination_port"), rm == fs, 0 if blocked else 1)
             k = ("nsx", sid)
             r = self.sigs.get(k) or {"src": "nsx", "sid": sid, "first": now, "hist": deque(maxlen=1440), "ips": OrderedDict(), "sensors": set(), "count": 0, "blocked": 0}
             sevtxt = str(sm.get("signature_severity") or sm.get("severity") or "")
@@ -486,6 +534,9 @@ class ThreatHub:
                 r["hist"].append([int(now // 60), 1, 1 if kind == "block" else 0])
                 r["ips"][ip] = now
                 self.sigs[k] = r
+                self.hist.sig("suricata", sid, sig, sev, 1, 1 if kind == "block" else 0, demo=1)
+                vips = [x for x in self.hist.vm_index() if x.count(".") == 3][:8] or ["10.10.1.20"]
+                self.hist.pair(ip, rnd.choice(vips), rnd.choice([22, 443, 3389, 8080]), rnd.random() > .08, 0 if kind == "block" else 1)
         self._stats("demo-fw", {"ips": {"accepted": st["accepted"], "blocked": st["blocked"], "rejected": 0,
                                         "drop_reason": {"rules": st["rules"], "flow_drop": st["flow_drop"], "stream_error": st["stream_error"], "decode_error": 0}},
                                 "decoder": {"pkts": st["pkts"], "bytes": st["pkts"] * 840}, "capture": {"kernel_packets": st["pkts"] + 3000, "kernel_drops": 1200},

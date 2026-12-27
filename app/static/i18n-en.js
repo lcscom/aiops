@@ -5555,5 +5555,26 @@ window.AIOPS_I18N_EN = {
 "규칙·차단·재로딩 확인": "rules · blocks · reloads",
 "10초마다 조회": "polled every 10 s",
 "본사 위치·감시 SID·지도 임계·IP 위치 DB": "HQ location · watched SIDs · map threshold · IP location DB",
-"통과·누락": "Passed / missing"
+"통과·누락": "Passed / missing",
+/* 2.56.0 */
+"위협 이력": "Threat history",
+"차단 목록 내보내기": "Export blocklist",
+"표적·내부 발신": "Target / internal sender",
+"통과한 탐지": "Passed detections",
+"공격 IP": "Attacking IP",
+"들어옴": "Inbound",
+"나감": "Outbound",
+"상대 IP": "Remote IPs",
+"최근 서명": "Last signature",
+"표적·상대": "Targets",
+"내부 장비(인벤토리에 없음)": "Internal device (not in inventory)",
+"공인 IP": "Public IP",
+"차단+탐지 최소 건수": "Minimum blocked + detected",
+"IP 목록(.txt)": "IP list (.txt)",
+"공격 IP·표적 이력 보관(일)": "Attacker/target history (days)",
+"급증 경보": "Surge alert",
+"급증 판정(평소의 몇 배)": "Surge threshold (× usual)",
+"급증 최소 건수(60분)": "Surge minimum (60 min)",
+"차단 목록에서 항상 뺄 IP·대역(쉼표 구분)": "Always exclude from blocklist (IPs/CIDRs, comma-separated)",
+"서버 재시작 뒤 본 것": "seen since server restart"
 };

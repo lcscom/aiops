@@ -655,6 +655,11 @@ threatmap:
   scan_ports: 50           # filterlog 포트 스캔 판정(1분 차단 목적지 포트 수)
   nsx_enabled: true        # NSX 커넥터로 IDS/IPS 요약(ids-summary) 조회
   nsx_interval: 120
+  history_days: 7          # 2.56.0 공격 IP·표적 이력 보관(일, 최대 90 — 나라·서명 합계는 35일)
+  allow_ips: []            # 차단 목록 파일에서 항상 뺄 IP·대역
+  surge_enabled: true      # 최근 60분이 평소 시간당 중앙값의 surge_factor 배 + surge_min 건 이상이면 이상징후
+  surge_factor: 3.0
+  surge_min: 100
 
 # 2.21.0 NSX 세그먼트 트래픽 — 5분마다 세그먼트별 합계 저장(추세), vNIC 목록 캐시
 segtraffic:
