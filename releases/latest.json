@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.67.0",
- "created": "2026-12-27T23:29:39+0900",
- "sha256": "6834b21cd21c359be33fa464112a67dafc35a4bd4f10e6bc9256fc8bbabb0cfb",
- "size": 66573378,
+ "version": "2.68.0",
+ "created": "2026-12-27T23:35:25+0900",
+ "sha256": "f197c14f2b86054a0276d46d1a9bfd512867e987894cc507a35acf84ae92dde5",
+ "size": 66576165,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.67.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.68.0.tgz.part00",
    "size": 26214400,
-   "sha256": "613af271bea40d77da3249b6005a98ba96b7f3f6d4c855316bce8c52fd9d43f2"
+   "sha256": "5bafc76ba10a09fc06cade3b011795da17bb3afb41805a1f3ea4abcd81392e94"
   },
   {
-   "name": "vcf-aiops-patch-2.67.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.68.0.tgz.part01",
    "size": 26214400,
-   "sha256": "70911b9e94c130c81c352739b7b0e2d8330c8363f94dc5eb64a52296977a4f3f"
+   "sha256": "efad854fc1a8ffb7e931d385af535971633b72f55edd4550ff91e0b9e8c96b45"
   },
   {
-   "name": "vcf-aiops-patch-2.67.0.tgz.part02",
-   "size": 14144578,
-   "sha256": "ae837933522624033139532e70f64188969bc8cebf0620f663ee222862aa0a9b"
+   "name": "vcf-aiops-patch-2.68.0.tgz.part02",
+   "size": 14147365,
+   "sha256": "b636e08780e5d50e79da70900a4b66c92d2a0c9e8d3123c3f44e6e8d935035b5"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.68.0",
+   "title": "Windows 로그인 공격 세계지도"
+  },
   {
    "version": "2.67.0",
    "title": "공인 IP 가 직접 붙은 서버 구분"
@@ -99,10 +103,6 @@
   {
    "version": "2.49.0",
    "title": "외부 공개 로그인 보호(잠금 악용·계정 대입·세션 탈취·새 위치) · 공개 표면 자동 점검"
-  },
-  {
-   "version": "2.48.2",
-   "title": "외부 보안 점검 지적 반영(로그인 전 공개 파일·HTTP→HTTPS·SSO MFA 토큰)"
   }
  ]
 }

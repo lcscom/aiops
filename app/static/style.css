@@ -2054,3 +2054,4 @@ i.sw.rules,.tm-pbar.rules i{background:#c0472a}i.sw.flow_drop,.tm-pbar.flow_drop
 .tm-ccn{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.tm-ccn span{font-size:11px;color:var(--muted)}.tm-ccn b{display:block;font-size:16px;color:#2b2320}.tm-ccn b.bad{color:#c62828}
 @media (max-width:1000px){.tm-legend{position:static;padding:4px 0}.tm-ccp,.tm-ccp.l{position:static;width:auto;margin-top:8px}.tm-ccp .tm-scroll{max-height:420px}}
 .sd-exp{margin:10px 0}
+.sd-mapcard{margin-bottom:12px}.sd-mapcard .tm-mapwrap{width:100%;max-width:1400px;margin:0 auto}.sd-ccs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.sd-ccs button{border:1px solid #e0d0c6;background:#fff;border-radius:12px;padding:3px 10px;font-size:12px;cursor:pointer}.sd-ccs button.bad{border-color:#c62828;color:#c62828}

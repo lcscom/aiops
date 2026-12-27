@@ -99,3 +99,20 @@ def test_direct_public_ip_and_remapped_port(tmp_path):
     _poll(f)
     f.fw["vips"] = [{"name": "x", "ext": "203.0.113.20", "map": "10.0.0.6", "port": "50000", "mport": "3389", "proto": "tcp", "off": False}]
     assert any("50000" in r["title"] and r["level"] == "bad" for r in f.risks())
+
+
+def test_attack_map_by_country(tmp_path):
+    """2.68.0 나라별 실패·성공·내 접속 — 내부 주소는 뺌"""
+    e, h = _hub(tmp_path)
+    w = h.win
+    h.geo.country = lambda ip: {"1.1.1.1": "AU", "9.9.9.9": "US", "9.9.9.10": "US", "8.8.8.8": "KR"}.get(ip, "")
+    for ip, k in (("1.1.1.1", 5), ("9.9.9.9", 7), ("9.9.9.10", 2), ("8.8.8.8", 1), ("10.0.0.9", 9)):
+        for _ in range(k):
+            w.handle(_fail(ip))
+    w.handle(_ok("9.9.9.10"))
+    w.handle(_ok("8.8.8.8"))
+    asyncio.run(w.set_trust("web01", "8.8.8.8", True, "a"))
+    m = _detail(h)["map"]
+    c = {x["cc"]: x for x in m["countries"]}
+    assert set(c) == {"AU", "US", "KR"} and (c["US"]["fail"], c["US"]["ips"], c["US"]["ok"]) == (9, 2, 1)
+    assert c["US"]["list"][0]["ip"] == "9.9.9.10" and c["KR"]["mine"] == 1 and c["KR"]["ok"] == 0 and m["home"]["label"] == "web01"

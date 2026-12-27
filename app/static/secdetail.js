@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const A = window.AIOPS, esc = A.esc, $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
-  const st = {host: "", hours: 168, dev: ""};
+  const st = {host: "", hours: 168, dev: "", map: {vb: null, cc: "", tips: {}}, d: null};
   const n = v => Math.round(v || 0).toLocaleString();
   const tm = t => t ? new Date(t * 1000).toLocaleString("ko-KR", {month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false}) : "-";
   const ago = t => { if (!t) return "-"; const s = Date.now() / 1000 - t; return s < 60 ? "방금" : s < 3600 ? `${Math.round(s / 60)}분 전` : s < 86400 ? `${Math.round(s / 3600)}시간 전` : `${Math.round(s / 86400)}일 전`; };
@@ -31,16 +31,41 @@
   // ---------------------------------------------------------------- Windows
   async function loadWin() {
     const box = $("#sec-win"); let o;
+    if (window.AIOPS_GEOMAP) await window.AIOPS_GEOMAP.loadWorld();
     try { o = await A.api("GET", "/api/security/windows", undefined, {background: true}); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (!o.hosts.some(h => h.host === st.host)) st.host = (o.hosts[0] || {}).host || "";
     let d = null; if (st.host) try { d = await A.api("GET", `/api/security/windows/host?host=${encodeURIComponent(st.host)}&hours=${st.hours}`, undefined, {background: true}); } catch (e) { A.fail("Windows 상세", e); }
+    st.d = d;
     const miss = o.public_vms, tops = $$(".tm-scroll", box).map(x => x.scrollTop);
     box.innerHTML = `${miss.length ? card(`공인 IP 를 쓰는데 로그가 오지 않는 VM ${miss.length}대`, `<p class="small">로그인·침입 여부는 <b>VM 안의 이벤트 로그</b>에만 있습니다. 아래 명령을 그 VM 의 관리자 PowerShell 에서 한 번 실행하면 최근 7일 기록부터 보입니다.</p>
         ${table(["VM", "공인 IP", "운영체제", ""], miss.map(v => `<tr><td><b>${esc(v.vm)}</b></td><td><code>${esc(v.ips.join(", "))}</code></td><td>${esc(v.os)}</td><td>${v.windows ? `<button class="btn-sm solid" data-inst="${esc(v.vm)}">설치 명령</button>` : '<span class="muted small">Linux 는 VM·서버 에이전트에서 등록</span>'}</td></tr>`), "")}`) : ""}
       ${!o.hosts.length ? card("Windows 로그인·침입", `<div class="tm-empty tall">아직 이벤트 로그를 보내는 Windows 서버가 없습니다<small><button class="btn-sm solid" data-inst="">Windows 서버 등록</button></small></div>`) : `
       <div class="sd-hosts">${o.hosts.map(h => `<button data-wh="${esc(h.host)}" class="${h.host === st.host ? "on" : ""} ${h.crit24 ? "bad" : h.err24 || h.fail24 > 50 ? "warn" : ""}"><b>${esc(h.host)}</b><small>${esc(h.ip || "")}</small><small>실패 ${n(h.fail24)} · 공격 IP ${n(h.ips24)} · 로그인 ${n(h.ok24)}</small><small>${h.last ? `수신 ${ago(h.last)}` : h.agent && h.agent.state === "ok" ? '<span class="warn">설치됨 · 이벤트 대기</span>' : '<span class="bad">수신 없음</span>'}</small></button>`).join("")}<button data-inst="" class="add">+ 서버 추가</button></div>
       ${d ? host(d, o.hosts.find(h => h.host === st.host)) : ""}`}`;
+    if (d && window.AIOPS_GEOMAP) window.AIOPS_GEOMAP.wire(st.map, {id: "win-map", tipId: "win-tip", home: d.host, pick: pickCc});
     $$(".tm-scroll", box).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
+  }
+  // 2.68.0 공격 지도 — 관제 대시보드의 Firewall Map 과 같은 지도
+  function ccPanel(d) {
+    const cc = st.map.cc; if (!cc) return "";
+    const c = d.map.countries.find(x => x.cc === cc), w = window.AIOPS_WORLD, left = w && w.c[cc] && w.c[cc][0] > w.w * .5;
+    return `<div class="tm-ccp ${left ? "l" : ""}" role="region"><div class="tm-cch"><b>${esc(cc === "??" ? "국가 미확인" : cname(cc))}</b><small>최근 ${d.hours / 24}일</small><button class="tm-ic" data-wcc="" aria-label="닫기">✕</button></div><div class="tm-scroll">${c ? `
+      <div class="tm-ccn"><span>로그인 실패<b>${n(c.fail)}</b></span><span>주소<b>${n(c.ips)}</b></span><span>성공한 주소<b class="${c.ok ? "bad" : ""}">${n(c.ok)}</b></span><span>내 접속<b>${n(c.mine)}</b></span></div>
+      ${c.ips > c.list.length ? `<h5>주소 <small class="muted">상위 ${c.list.length}개</small></h5>` : ""}<table class="tm-t"><thead><tr><th>주소</th><th>실패</th><th>마지막</th><th>결과</th></tr></thead><tbody>${c.list.map(a => `<tr class="${a.ok && !a.mine && a.n >= 3 ? "sd-hot" : ""}"><td><code>${esc(a.ip)}</code><small class="tm-pt">${esc([a.own, a.users.join(", ")].filter(Boolean).join(" · "))}</small></td><td><b>${n(a.n)}</b></td><td class="small">${tm(a.last)}</td><td>${a.mine ? "내 접속" : a.ok ? '<b class="bad">성공함</b>' : a.blocked ? "차단 승인됨" : "실패만"}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">이 기간 이 나라에서 온 로그인 시도가 없습니다.</p>`}</div></div>`;
+  }
+  function pickCc(cc) {
+    st.map.cc = cc; $$("#win-map .sel").forEach(x => x.classList.remove("sel"));
+    if (cc) $$(`#win-map .tm-land [data-cc="${cc}"], #win-map .tm-dot[data-cc="${cc}"]`).forEach(x => x.classList.add("sel"));
+    const p = $("#win-cc"); if (p && st.d) p.innerHTML = ccPanel(st.d);
+  }
+  function mapCard(d) {
+    const G = window.AIOPS_GEOMAP; if (!G) return "";
+    const cs = d.map.countries, sum = k => cs.reduce((a, c) => a + c[k], 0), un = cs.find(c => c.cc === "??");
+    const svg = G.svg({home: d.map.home, countries: cs.map(c => ({cc: c.cc, block: c.fail, alert: c.ok, allow: c.mine, ips: c.ips, drawn: 1, src: ["windows"], c}))}, st.map, {id: "win-map", mn: 1, kind: r => r.c.ok ? "alert" : r.c.fail && !(r.c.mine && r.c.mine === r.c.ips) ? "block" : "allow",
+      tip: r => `${cname(r.cc)} — 로그인 실패 ${n(r.c.fail)}회 · 주소 ${n(r.c.ips)}곳${r.c.ok ? ` · 성공한 주소 ${n(r.c.ok)}곳` : ""}${r.c.mine ? ` · 내 접속 ${n(r.c.mine)}곳` : ""}`});
+    return card(`공격 지도 <small>${esc(d.host)} · 최근 ${d.hours / 24}일</small>`, `<div class="tm-mapwrap">${svg}<div class="tm-legend"><i class="block"></i>실패만 <i class="alert"></i>로그인 성공 있음 <i class="allow"></i>내 접속</div><div class="tm-tip" id="win-tip" hidden></div><div id="win-cc">${ccPanel(d)}</div></div>
+      <div class="tm-foot">${n(cs.length - (un ? 1 : 0))}개국 · 외부 주소 ${n(sum("ips"))}곳 · 로그인 실패 ${n(sum("fail"))}회${un ? ` · 국가 미확인 ${n(un.ips)}곳` : ""} · 나라를 누르면 주소가 나옵니다 <button class="btn-sm" data-wmapreset>전체 보기</button><span class="tm-attr"><a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></span></div>
+      <div class="sd-ccs">${cs.slice(0, 12).map(c => `<button data-wcc="${esc(c.cc)}" class="${c.ok ? "bad" : ""}">${esc(c.cc === "??" ? "미확인" : cname(c.cc))} <b>${n(c.fail)}</b></button>`).join("")}</div>`, "sd-mapcard");
   }
   function waiting(h) {
     const a = h.agent, ok = a && a.state === "ok";
@@ -61,6 +86,7 @@
       ${d.direct && d.attackers.some(a => a.ext) ? `<p class="tm-geo-warn"><b>이 서버는 공인 IP(${esc(d.ip)})가 직접 붙어 있습니다.</b> FortiGate 를 거치지 않으므로 '차단 승인'을 해도 이 서버로 오는 공격은 막히지 않습니다. 서버의 Windows 방화벽에서 원격 데스크톱 허용 주소를 제한하세요. <button class="btn-sm" data-wfw>방법 보기</button></p>` : ""}
       <div class="sd-tiles">${tile("지금 접속 중(RDP)", n(d.open.length), d.open.some(o => o.ext) ? "warn" : "", d.open.map(o => esc(o.user)).join(", "))}${tile("외부 로그인 성공", n(ext.length), ext.length ? "warn" : "", ext[0] ? `마지막 ${tm(ext[0].ts)}` : "")}${tile("로그인 실패(24시간)", n(h.fail24), h.fail24 > 100 ? "bad" : "", `공격 IP ${n(h.ips24)}개`)}
         ${tile("계정·서비스·로그 변경", n(d.events.length), d.events.some(e => ["critical", "error"].includes(e.sev)) ? "bad" : "", d.events[0] ? tm(d.events[0].ts) : "")}${tile("방화벽에서 막은 접속", fw ? n(fwin.reduce((a, r) => a + r.block, 0)) : "-", "", d.ip ? esc(d.ip) : "VM IP 를 찾지 못함")}</div>
+      ${mapCard(d)}
       ${card(`시간별 로그인 시도 <small>${esc(d.host)}</small>`, bars(d.series, d.from, d.hours))}
       <div class="sd-two">${card("누가 들어왔나", `${d.open.length ? `<p class="small">접속 중: ${d.open.map(o => `<b>${esc(o.user)}</b> ${esc(o.ip || "콘솔")}${o.own ? `(${esc(o.own)})` : ""} ${tm(o.since)}부터`).join(" · ")}</p>` : ""}${table(["시각", "계정", "접속한 주소", "방식", ""], d.logins.map(r => `<tr class="${r.sev === "critical" ? "sd-hot" : ""}"><td>${tm(r.ts)}</td><td><b>${esc(r.user)}</b></td><td>${r.ip ? addr(r) : '<span class="muted">콘솔·로컬</span>'}</td><td class="small wrap">${esc(r.msg)}</td><td>${r.kind === "logoff" ? '<span class="muted">종료</span>' : sev(r.sev)}</td></tr>`), "이 기간 로그인 기록 없음")}`)}
       ${card("누가 공격했나", table(["공격 주소", "실패", "시도한 계정", "마지막", "결과"], d.attackers.map(a => `<tr class="${a.ok && a.ext && a.n >= 3 ? "sd-hot" : ""}"><td>${addr(a)}</td><td><b>${n(a.n)}</b></td><td class="small wrap">${esc(a.users.slice(0, 5).join(", ") || "-")}${a.nusers > 5 ? ` 외 ${a.nusers - 5}` : ""}</td><td class="small">${tm(a.last)}</td><td>${a.ok && a.ext ? (a.mine ? `내 접속 <button class="btn-sm" data-wmine="${esc(a.ip)}" data-on="0">취소</button>` : `<b class="bad">성공함</b>${A.can("settings") ? ` <button class="btn-sm" data-wmine="${esc(a.ip)}" data-on="1">내 접속</button>` : ""}`) : a.blocked ? "차단 승인됨" : a.ext && A.can("settings") ? `<button class="btn-sm" data-wblk="${esc(a.ip)}">차단 승인</button>` : "실패만"}</td></tr>`), "로그인 실패 없음") + (A.can("settings") && d.attackers.some(a => a.ext && !a.ok && !a.blocked && a.n >= 10) ? `<p><button class="btn-sm solid" data-wall>10번 이상 실패한 외부 IP ${d.attackers.filter(a => a.ext && !a.ok && !a.blocked && a.n >= 10).length}개 모두 차단 승인</button> <span class="small muted">로그인에 성공한 주소는 뺌 · ${d.direct ? "이 서버에는 적용되지 않고 FortiGate 뒤의 다른 장비만 보호" : "방화벽은 피드를 읽을 때 적용"}</span></p>` : ""))}</div>
@@ -112,7 +138,9 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
     const w = $("#sec-win"), v = $("#sec-dev"); if (!w) return;
     w.addEventListener("click", async e => {
       const h = e.target.closest("[data-wh]"), t = e.target.closest("[data-wd]"), i = e.target.closest("[data-inst]"), b = e.target.closest("[data-wblk]"), mine = e.target.closest("[data-wmine]"), wall = e.target.closest("[data-wall]"); if (e.target.closest("[data-wfw]")) return fwHelp();
-      if (h) { st.host = h.dataset.wh; loadWin(); } else if (t) { st.hours = +t.dataset.wd; loadWin(); } else if (i) install(i.dataset.inst);
+      const cc = e.target.closest("[data-wcc]"); if (cc) return pickCc(cc.dataset.wcc);
+      if (e.target.closest("[data-wmapreset]")) { st.map.vb = null; return loadWin(); }
+      if (h) { st.host = h.dataset.wh; st.map.cc = ""; loadWin(); } else if (t) { st.hours = +t.dataset.wd; loadWin(); } else if (i) install(i.dataset.inst);
       else if (mine) { try { await A.api("POST", "/api/security/windows/trust", {host: st.host, ip: mine.dataset.wmine, on: mine.dataset.on === "1"}); loadWin(); } catch (x) { A.fail("내 접속 표시", x); } }
       else if (wall) { try { const d = await A.api("GET", `/api/security/windows/host?host=${encodeURIComponent(st.host)}&hours=${st.hours}`), ips = d.attackers.filter(a => a.ext && !a.ok && !a.blocked && a.n >= 10).map(a => a.ip);
         const r = await A.api("POST", "/api/security/threats/block", {ips, days: 30, note: `Windows 로그인 공격 — ${st.host}`}); A.ok(`${r.added.length}개 차단 승인`, "방화벽 피드를 연결했다면 방화벽이 다음에 읽을 때 적용됩니다"); loadWin(); } catch (x) { A.fail("승인 실패", x); } }

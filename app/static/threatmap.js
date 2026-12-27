@@ -230,30 +230,30 @@
     return card("Traffic Graph", `${sel}${area(cur.s, 1, "in", `Traffic In <small>${bps(last[1])}ps</small>`)}${area(cur.s, 2, "out", `Traffic Out <small>${bps(last[2])}ps</small>`)}`, "tm-trafcard");
   }
 
-  function mapSvg(m) {
+  function mapSvg(m, S = st, o = {}) {
     const w = W();
     if (!w) return `<div class="tm-empty tall">지도 데이터를 불러오지 못했습니다</div>`;
     const P = (lon, lat) => [(lon + 180) / 360 * w.w, (w.lat_top - lat) / (w.lat_top - w.lat_bot) * w.h];
     const [hx, hy] = P(m.home.lon, m.home.lat);
-    const land = Object.entries(w.paths).map(([cc, p]) => `<path d="${p}" data-cc="${cc}" class="${st.cc === cc ? "sel" : ""}"/>`).join("");
-    const mn = st.d.config.map_min;
+    const land = Object.entries(w.paths).map(([cc, p]) => `<path d="${p}" data-cc="${cc}" class="${S.cc === cc ? "sel" : ""}"/>`).join("");
+    const mn = o.mn || st.d.config.map_min;
     const rows = m.countries.filter(c => c.cc !== "??" && w.c[c.cc]);
     const mx = Math.max(1, ...rows.map(c => c.block + c.alert + c.allow));
-    let arcs = "", dots = "", near = null; st.tips = {};
+    let arcs = "", dots = "", near = null; S.tips = {};
     rows.forEach((c, i) => {
       const [x, y] = w.c[c.cc], tot = c.block + c.alert + c.allow;
-      const kind = c.alert > c.block ? "alert" : c.block ? "block" : "allow";
+      const kind = o.kind ? o.kind(c) : c.alert > c.block ? "alert" : c.block ? "block" : "allow";
       const sw = (0.6 + Math.log10(1 + tot) / Math.log10(1 + mx) * 2.8).toFixed(2);
       const dist = Math.hypot(hx - x, hy - y), mxp = (x + hx) / 2, myp = (y + hy) / 2 - Math.min(160, dist * 0.32);
-      const tip = `${cname(c.cc)} — 차단 ${n(c.block)} · 탐지 ${n(c.alert)} · 허용 ${n(c.allow)} · 출발지 ${c.ips}곳 (${c.src.map(s => ({suricata: "Suricata", filterlog: "pf", fortigate: "FortiGate", nsx: "NSX", portal: "포털", windows: "Windows"})[s] || s).join(", ")})`;
-      st.tips[c.cc] = tip + (c.drawn ? "" : ` · 선 표시 임계(${mn}) 미만`);
+      const tip = o.tip ? o.tip(c) : `${cname(c.cc)} — 차단 ${n(c.block)} · 탐지 ${n(c.alert)} · 허용 ${n(c.allow)} · 출발지 ${c.ips}곳 (${c.src.map(s => ({suricata: "Suricata", filterlog: "pf", fortigate: "FortiGate", nsx: "NSX", portal: "포털", windows: "Windows"})[s] || s).join(", ")})`;
+      S.tips[c.cc] = tip + (c.drawn ? "" : ` · 선 표시 임계(${mn}) 미만`);
       if (dist < 12 && (!near || dist < near[0])) near = [dist, c.cc];
       if (c.drawn && c.cc !== "LAN" && dist > 2) arcs += `<path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-arc ${kind}" stroke-width="${sw}" style="animation-delay:-${(i % 7) * 0.4}s"/><path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-hit" data-cc="${c.cc}"/>`;
       const r = (2.2 + Math.log10(1 + c.ips) * 2.2).toFixed(1);
-      dots += `<g class="tm-dot ${kind}${c.drawn ? "" : " faint"}${st.cc === c.cc ? " sel" : ""}" data-cc="${c.cc}" tabindex="0" role="button" aria-label="${esc(tip)}"><circle cx="${x}" cy="${y}" r="${(+r + 2.6).toFixed(1)}" class="ring"/><circle cx="${x}" cy="${y}" r="${r}"/></g>`;
+      dots += `<g class="tm-dot ${kind}${c.drawn ? "" : " faint"}${S.cc === c.cc ? " sel" : ""}" data-cc="${c.cc}" tabindex="0" role="button" aria-label="${esc(tip)}"><circle cx="${x}" cy="${y}" r="${(+r + 2.6).toFixed(1)}" class="ring"/><circle cx="${x}" cy="${y}" r="${r}"/></g>`;
     });
-    const vb = st.vb || [0, 0, w.w, w.h];
-    return `<svg viewBox="${vb.join(" ")}" class="tm-map" id="tm-map" xmlns="http://www.w3.org/2000/svg"><rect x="-500" y="-500" width="${w.w + 1000}" height="${w.h + 1000}" class="tm-sea"/>
+    const vb = S.vb || [0, 0, w.w, w.h];
+    return `<svg viewBox="${vb.join(" ")}" class="tm-map" id="${o.id || "tm-map"}" xmlns="http://www.w3.org/2000/svg"><rect x="-500" y="-500" width="${w.w + 1000}" height="${w.h + 1000}" class="tm-sea"/>
       <g class="tm-land">${land}</g><g>${arcs}</g><g>${dots}</g>
       <g class="tm-home" ${near ? `data-cc="${near[1]}"` : ""} data-home><circle cx="${hx}" cy="${hy}" r="7" class="pulse"/><circle cx="${hx}" cy="${hy}" r="4.5"/><path d="M${hx - 3},${hy + 1.4}L${hx},${hy - 2.2}L${hx + 3},${hy + 1.4}V${hy + 3}H${hx - 3}Z" class="house"/></g></svg>`;
   }
@@ -493,8 +493,8 @@
     $$(".tm-scroll", $("#sec-dash")).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
   }
 
-  function wireMap() {
-    const svg = $("#tm-map"), w = W();
+  function wireMap(S = st, o = {}) {
+    const svg = $(`#${o.id || "tm-map"}`), w = W(), pick = o.pick || pickCc;
     if (!svg || !w) return;
     let drag = null;
     const vb = () => svg.getAttribute("viewBox").split(" ").map(Number);
@@ -503,17 +503,17 @@
       const [x, y, vw, vh] = vb(), r = svg.getBoundingClientRect(), f = e.deltaY > 0 ? 1.2 : 1 / 1.2;
       const nw = Math.min(w.w, Math.max(w.w / 8, vw * f)), nh = nw * w.h / w.w;
       const px = x + (e.clientX - r.left) / r.width * vw, py = y + (e.clientY - r.top) / r.height * vh;
-      st.vb = [px - (px - x) * nw / vw, py - (py - y) * nh / vh, nw, nh].map(v => +v.toFixed(1));
-      svg.setAttribute("viewBox", st.vb.join(" "));
+      S.vb = [px - (px - x) * nw / vw, py - (py - y) * nh / vh, nw, nh].map(v => +v.toFixed(1));
+      svg.setAttribute("viewBox", S.vb.join(" "));
     }, {passive: false});
     svg.addEventListener("pointerdown", e => { drag = {x: e.clientX, y: e.clientY, v: vb(), moved: false}; svg.setPointerCapture(e.pointerId); });
     const at = e => { const x = document.elementFromPoint(e.clientX, e.clientY); return x && svg.contains(x) ? x.closest("[data-cc],[data-home]") : null; };
-    const tip = $("#tm-tip"), hideTip = () => { tip.hidden = true; };
+    const tip = $(`#${o.tipId || "tm-tip"}`), hideTip = () => { tip.hidden = true; };
     svg.addEventListener("pointermove", e => {
       if (!drag) {
         const t = e.pointerType === "mouse" ? at(e) : null; if (!t) return hideTip();
-        const cc = t.dataset.cc, home = "home" in t.dataset ? `${st.d.map.home.label}(우리 위치)` : "", q = svg.getBoundingClientRect();
-        tip.textContent = [home, cc && (st.tips[cc] || (home ? "" : `${cname(cc)} — 이 기간 기록 없음`))].filter(Boolean).join(" · ");
+        const cc = t.dataset.cc, home = "home" in t.dataset ? `${o.home || st.d.map.home.label}(우리 위치)` : "", q = svg.getBoundingClientRect();
+        tip.textContent = [home, cc && (S.tips[cc] || (home ? "" : `${cname(cc)} — 이 기간 기록 없음`))].filter(Boolean).join(" · ");
         tip.hidden = false;
         const x = e.clientX - q.left, y = e.clientY - q.top;
         tip.style.left = `${Math.max(0, Math.min(x + 14, q.width - tip.offsetWidth - 4))}px`; tip.style.top = `${y + 18 + tip.offsetHeight > q.height ? y - tip.offsetHeight - 10 : y + 18}px`;
@@ -522,17 +522,17 @@
       if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
       drag.moved = true; hideTip();
       const r = svg.getBoundingClientRect(), [x, y, vw, vh] = drag.v;
-      st.vb = [x - (e.clientX - drag.x) / r.width * vw, y - (e.clientY - drag.y) / r.height * vh, vw, vh].map(v => +v.toFixed(1));
-      svg.setAttribute("viewBox", st.vb.join(" "));
+      S.vb = [x - (e.clientX - drag.x) / r.width * vw, y - (e.clientY - drag.y) / r.height * vh, vw, vh].map(v => +v.toFixed(1));
+      svg.setAttribute("viewBox", S.vb.join(" "));
     });
     svg.addEventListener("pointerup", e => {
       const click = drag && !drag.moved; drag = null; if (!click) return;
       const t = at(e), cc = t && t.dataset.cc; hideTip();
-      pickCc(cc && cc !== st.cc ? cc : "");
+      pick(cc && cc !== S.cc ? cc : "");
     });
     svg.addEventListener("pointercancel", () => { drag = null; });
     svg.addEventListener("pointerleave", hideTip);
-    svg.addEventListener("keydown", e => { const g = e.target.closest(".tm-dot"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pickCc(g.dataset.cc); } });
+    svg.addEventListener("keydown", e => { const g = e.target.closest(".tm-dot"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pick(g.dataset.cc); } });
   }
 
   function png() {
@@ -609,5 +609,6 @@
       st.timer = setInterval(() => { if ($("#drawer-sec").hidden) clearInterval(st.timer); else if (!$("#sec-dash").hidden) load(); else if (["win", "dev"].includes(st.sectab) && !document.querySelector(".modal")) window.AIOPS_SECDETAIL[st.sectab](); }, 15000);
     });
     window.AIOPS_SECDASH = {load, state: st};
+    window.AIOPS_GEOMAP = {loadWorld, svg: mapSvg, wire: wireMap};      // 2.68.0 Windows 화면도 같은 지도
   });
 })();

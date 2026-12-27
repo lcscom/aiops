@@ -309,6 +309,30 @@ class WinSec:
         return {"accounts": [{"user": u, "ips": len(i)} for u, i in sorted(hit.items(), key=lambda x: -len(x[1])) if len(i) >= 2 or u.lower() not in ("administrator", "admin", "guest", "user")],
                 "misread": [{"user": u, "ips": len(i)} for u, i in like.items()]}
 
+    async def _geo(self, host: str, h0: int, okip: dict, blk: set) -> dict:
+        """2.68.0 공격 지도 — 나라별 실패·성공·주소(외부만, 상위 15개)"""
+        geo, own, cc = self.hub.geo, self.hub.owner, {}
+        rows = {r["ip"]: r for r in await self.store.q("SELECT ip, SUM(n) n, MAX(hr)*3600 last, GROUP_CONCAT(users) users FROM win_fail WHERE host=? AND hr>=? GROUP BY ip ORDER BY n DESC LIMIT 5000", (host, h0))}
+        for ip in {*rows, *okip}:
+            if not ip or not ip[0].isdigit() and ":" not in ip or self.hub.local(ip):
+                continue
+            r = rows.get(ip) or {}
+            c = geo.country(ip) or "??"
+            x = cc.setdefault(c, {"cc": c, "fail": 0, "ips": 0, "ok": 0, "mine": 0, "list": []})
+            mine = (host.lower(), ip) in self.trust and (r.get("n") or 0) < 10      # 10번 이상 실패했으면 표시했어도 의심
+            x["fail"] += r.get("n") or 0
+            x["ips"] += 1
+            x["ok"] += int(ip in okip and not mine)
+            x["mine"] += int(mine)
+            x["list"].append({"ip": ip, "n": r.get("n") or 0, "last": max(r.get("last") or 0, okip.get(ip) or 0), "ok": okip.get(ip), "mine": mine, "blocked": ip in blk,
+                              "users": [u for u in dict.fromkeys((r.get("users") or "").split(",")) if u][:6]})
+        for x in cc.values():
+            x["list"] = sorted(x["list"], key=lambda q: (-(1 if q["ok"] else 0), -q["n"]))[:15]
+            for q in x["list"]:
+                q["own"] = own.label(q["ip"])
+        cfg = self.hub.cfg
+        return {"home": {"lat": cfg["home_lat"], "lon": cfg["home_lon"], "label": host}, "countries": sorted(cc.values(), key=lambda x: (-x["ok"], -x["fail"]))}
+
     async def flush(self) -> None:
         nw, self.new = self.new, []
         pf, self.pf = self.pf, {}
@@ -385,5 +409,5 @@ class WinSec:
         for x in vip:                                    # NAT 앞(공인 IP)에서 막힌 것도 이 서버를 노린 것
             fw["remotes"] += (await self.hub.resp.host(x, min(hours, 168)))["remotes"]
         return {"host": host, "ip": " · ".join([ip, *vip]) if ip else "", "hours": hours, "from": h0 * 3600, "series": [[k * 3600, *v] for k, v in sorted(ser.items())], "attackers": atk, "users": us.most_common(15),
-                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "direct": direct,
+                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "map": await self._geo(host, h0, okip, blk), "direct": direct,
                 "open": [{**o, **tag(o["ip"])} for o in (h.get("open") or {}).values()], "last": h.get("last") or 0, "channels": dict((h.get("chan") or Counter()).most_common(20)), "firewall": fw}
