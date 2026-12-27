@@ -20,3 +20,23 @@ jobs:
         run: for f in app/static/*.js; do node --check "$f"; done
       - name: 테스트
         run: python -m pytest -q
+
+  # 실제 Windows 에서 에이전트 설치 → 노출 점검 → 방화벽 명령 → 자동 차단 → 제거
+  windows-agent:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -X utf8 scripts/dev/win-e2e.py
+        env:
+          WIN_E2E: "1"

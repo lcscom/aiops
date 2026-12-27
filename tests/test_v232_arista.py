@@ -77,6 +77,6 @@ def test_refused_on_both_protocols_gives_clear_message():
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
     s.close()                                                                   # 닫힌 포트 → 연결 거부
-    c = N.AristaEosConnector({"name": "a", "host": f"127.0.0.1:{port}", "username": "u", "password": "p"}, None)
+    c = N.AristaEosConnector({"name": "a", "host": f"127.0.0.1:{port}", "username": "u", "password": "p", "ssh_port": port}, None)
     r = asyncio.run(c.test())
     assert not r["ok"] and "HTTPS·HTTP 모두 연결 거부" in r["error"] and c.base_url.startswith("http://")
