@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.71.0",
- "created": "2026-12-28T06:00:30+0900",
- "sha256": "c3e36ee4de49bb161e020ef5b34aff447ec714c35d963c17ba2fc1ec9e36749b",
- "size": 66607343,
+ "version": "2.72.0",
+ "created": "2026-12-28T07:58:51+0900",
+ "sha256": "d4a44b4d36ebfd8e54628582bf73fbb14a6160fbf8053860a256ca0d520b0aa1",
+ "size": 66614977,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.71.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.72.0.tgz.part00",
    "size": 26214400,
-   "sha256": "5472a8d0b0d233e824b6f6a33940516025bd7ed4d5dff9a03a232c48757d9968"
+   "sha256": "b8295c4a893a42f21f1f4294dacfb1c161e913813ce8d44f6843eeffa4465140"
   },
   {
-   "name": "vcf-aiops-patch-2.71.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.72.0.tgz.part01",
    "size": 26214400,
-   "sha256": "aec2895fe597efd1540d5bc5bd372f3dc43a566985d56998e28297b3c19b5abb"
+   "sha256": "6db0b2fea0d8194fc4e80b96907b88a65a2d26519c45cf77698f206af75cde52"
   },
   {
-   "name": "vcf-aiops-patch-2.71.0.tgz.part02",
-   "size": 14178543,
-   "sha256": "2b6dd96c2b44d2e38b84628d10196c862ed3632a452f625a78559c8cca76b577"
+   "name": "vcf-aiops-patch-2.72.0.tgz.part02",
+   "size": 14186177,
+   "sha256": "48cc70bb07e5f69f220ca5a8cb1efe818bb65c0052b05dfb52d12477be2fb7c3"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.72.0",
+   "title": "실제 Windows 검증과 그 결과 수정"
+  },
   {
    "version": "2.71.0",
    "title": "Windows 노출 점검·지금 할 일·저장 안정성"
@@ -99,10 +103,6 @@
   {
    "version": "2.54.0",
    "title": "현장 센서: 평소와 다름(학습 기준선)·보정 도우미·작업 모드·여러 대 한 번에·주간 환경 요약"
-  },
-  {
-   "version": "2.53.0",
-   "title": "현장 센서 폰 원격 설정(기기 소유자)·설치 스크립트(adb, 무선 내부 IP)·폰 수동 설정"
   }
  ]
 }
