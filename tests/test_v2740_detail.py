@@ -65,6 +65,12 @@ def test_forged_journal_lines_are_ignored(tmp_path):
     assert len(d["sessions"]) == 1 and len(d["events"]) == 1
 
 
+def test_sudo_phrase_inside_command_is_not_a_violation(tmp_path):
+    _, h = _hub(tmp_path)
+    h.win.handle(_j("sudo", "  kim : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/logger eve : user NOT in sudoers ; x"))
+    assert not asyncio.run(h.win.detail("db01"))["events"]
+
+
 def test_sessions_pair_and_changes(tmp_path):
     _, h = _hub(tmp_path)
     w, t = h.win, time.time() - 500

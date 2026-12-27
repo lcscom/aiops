@@ -5694,5 +5694,19 @@ window.AIOPS_I18N_EN = {
 "최근 7일의 로그인 기록으로 판단합니다. sshd 설정 파일과 방화벽은 읽지 않습니다.": "Based on the last 7 days of login records. The sshd configuration and firewall are not read.",
 "SSH 키": "SSH key",
 "SSH 비밀번호": "SSH password",
-"원격 데스크톱(다시 연결)": "Remote Desktop reconnect"
+"원격 데스크톱(다시 연결)": "Remote Desktop reconnect",
+"들어온 때": "Logged in",
+"머문 시간": "Duration",
+"그동안 바뀐 것": "Changes meanwhile",
+"끝난 기록 없음": "No end recorded",
+"같은 시간에 일어난 일입니다. 이 사람이 했다는 뜻은 아닙니다.": "These happened during the same period. It does not mean this person did them.",
+"비밀번호 로그인": "Password login",
+"root 로그인": "Root login",
+"서버 방화벽": "Host firewall",
+"SSH 자동 차단": "SSH auto-block",
+"보안 업데이트": "Security updates",
+"비밀번호 없이 sudo": "Passwordless sudo",
+"SSH 키 지문": "SSH key fingerprint",
+"우리 서버 로그인 시도": "Login attempts on our servers",
+"시도한 계정": "Accounts tried"
 };

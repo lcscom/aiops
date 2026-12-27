@@ -72,7 +72,7 @@ def decode(ev, clean_ip) -> dict[str, Any] | None:
             return {"kind": "logoff", "eid": 0, "user": x.group(1), "session": pid, "ip": "", "how": ""}
         return None
     if ident == "sudo":
-        if "user NOT in sudoers" in m or "command not allowed" in m:
+        if re.match(r"^\S+ : (?:user NOT in sudoers|command not allowed|user NOT authorized on host) ;", m):      # 명령 글자에 같은 문구를 넣어도 속지 않게 자리를 고정
             return _k("sudo", "권한 없는 sudo 시도", re.sub(r"\s+", " ", m), "error", m.split(" : ")[0].strip())
         x = re.match(r"^\s*(\S+) : (\d+) incorrect password attempts?", m)
         if x:
