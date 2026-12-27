@@ -1,0 +1,108 @@
+{
+ "product": "vcf-aiops",
+ "version": "2.57.0",
+ "created": "2026-12-27T20:50:54+0900",
+ "sha256": "68ded052eb8620030ce94d38d802dabb8f6def28fdd4e424b371ce3c4e61bca6",
+ "size": 57180574,
+ "parts": [
+  {
+   "name": "vcf-aiops-patch-2.57.0.tgz.part00",
+   "size": 26214400,
+   "sha256": "817c5e870e858fcf5ba06a27dc968717fff4e92fde18c76709699b2507161a67"
+  },
+  {
+   "name": "vcf-aiops-patch-2.57.0.tgz.part01",
+   "size": 26214400,
+   "sha256": "803224bc6e9a6d4ec657c8a00ccca222556cb251ea280d3550ee3f060d1fa524"
+  },
+  {
+   "name": "vcf-aiops-patch-2.57.0.tgz.part02",
+   "size": 4751774,
+   "sha256": "cbf328071377778d5fd363b9ae30ef407375688de98d67f05becefdef0b2cf03"
+  }
+ ],
+ "signing_key": "vcf-aiops-2026-12.pub",
+ "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
+ "changes": [
+  {
+   "version": "2.57.0",
+   "title": "GitHub 최신 버전을 관리자 화면에서 바로 설치"
+  },
+  {
+   "version": "2.56.0",
+   "title": "위협 이력·공격 IP 상세·표적 VM·급증 경보·차단 목록"
+  },
+  {
+   "version": "2.55.0",
+   "title": "방화벽·IPS 관제 대시보드(세계 지도·Suricata·pfSense/OPNsense·NSX IDS/IPS)"
+  },
+  {
+   "version": "2.54.0",
+   "title": "현장 센서: 평소와 다름(학습 기준선)·보정 도우미·작업 모드·여러 대 한 번에·주간 환경 요약"
+  },
+  {
+   "version": "2.53.0",
+   "title": "현장 센서 폰 원격 설정(기기 소유자)·설치 스크립트(adb, 무선 내부 IP)·폰 수동 설정"
+  },
+  {
+   "version": "2.52.0",
+   "title": "안드로이드 안정성 점검·개선(센서 앱·운영자 앱) + 센서 앱 고도화"
+  },
+  {
+   "version": "2.51.0",
+   "title": "현장 센서 고도화: 통신 끊김 버퍼·경보음 감지·온도 급상승·경보 자동 사진·출입 감지·클러스터 상관"
+  },
+  {
+   "version": "2.50.0",
+   "title": "현장 센서: 안 쓰는 안드로이드 폰을 감시 소스로(온도·습도·소리·진동·위치·사진)"
+  },
+  {
+   "version": "2.49.0",
+   "title": "외부 공개 로그인 보호(잠금 악용·계정 대입·세션 탈취·새 위치) · 공개 표면 자동 점검"
+  },
+  {
+   "version": "2.48.2",
+   "title": "외부 보안 점검 지적 반영(로그인 전 공개 파일·HTTP→HTTPS·SSO MFA 토큰)"
+  },
+  {
+   "version": "2.48.1",
+   "title": "Ubuntu 24.04 / 26.04 원클릭 배포(deploy.sh · 배포 zip) · Python 3.14 호환"
+  },
+  {
+   "version": "2.48.0",
+   "title": "What-If 고도화: 시간에 따른 영향 · 단일 장애점 순위 · 연속 검증(새 실패 알림) · 점검 보고서"
+  },
+  {
+   "version": "2.47.0",
+   "title": "What-If 시나리오 라이브러리(8개 파트 × 20개 이상, 총 173개) · 영향받는 Pod 하나하나"
+  },
+  {
+   "version": "2.46.0",
+   "title": "What-If: Supervisor · VKS(컨트롤 플레인·워커 노드) · vSphere Pod · Avi 추가"
+  },
+  {
+   "version": "2.45.1",
+   "title": "VM 액티비티: 누가·어디서(IP)·무엇으로 실행했는지"
+  },
+  {
+   "version": "2.45.0",
+   "title": "AIOps 인사이트: 원인 추정 · 직전 변경 · 전조 학습 · 피드백 학습"
+  },
+  {
+   "version": "2.44.0",
+   "title": "비용 절감 찾기 · AI 변경 사전 검토(실무자용 두 메뉴)"
+  },
+  {
+   "version": "2.43.0",
+   "title": "외장 스토리지 → vSAN ESA 전환 산정 · 내부 취약점 검증(새 메뉴)"
+  },
+  {
+   "version": "2.42.0",
+   "title": "기능 둘러보기: 전체 기능을 영역별 타일로"
+  },
+  {
+   "version": "2.41.1",
+   "title": "What-If 시나리오 메뉴를 점검·진단으로 이동"
+  }
+ ]
+}

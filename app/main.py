@@ -161,6 +161,7 @@ async def lifespan(app: FastAPI):
     S.spawn("segtraffic", ENGINE.segtraffic.loop, critical=False)          # 2.21.0 세그먼트 트래픽 5분 합계 이력
     S.spawn("monitors", ENGINE.monitors.loop, critical=False, heartbeat=120)
     S.spawn("fortigate", ENGINE.fortigate.loop, critical=False, heartbeat=10)
+    S.spawn("selfupdate", UPDATE.loop, critical=False)                      # 2.57.0 매일 새 버전 확인(켰을 때만)
     S.spawn("threatmap", ENGINE.threats.loop, critical=False)               # 2.55.0 분 단위 정리·NSX IDS/IPS 요약 조회
     S.spawn("reports", REPORTER.scheduler, critical=False)
     from .noc import brief_loop, escalation_loop
@@ -1480,7 +1481,45 @@ async def monitors_eval(mid: str):
 @app.get("/api/system/version")
 async def system_version():
     from . import patching
-    return patching.info()
+    return {**patching.info(), "update_available": UPDATE.available}
+
+
+@app.get("/api/system/update")
+async def system_update():
+    return UPDATE.snapshot()
+
+
+@app.post("/api/system/update/check")
+async def system_update_check(request: Request):
+    from .selfupdate import UpdateError
+    try:
+        r = await UPDATE.check()
+    except UpdateError as e:
+        raise HTTPException(502, str(e))
+    await audit(request, "system.update_check", (r["latest"] or {}).get("version", ""))
+    return r
+
+
+@app.post("/api/system/update/install")
+async def system_update_install(request: Request):
+    b = await request.json()
+    try:
+        return UPDATE.start(str(b.get("version", "")), who(request).get("user", ""), client_ip(request))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.put("/api/system/update/config")
+async def system_update_config(request: Request):
+    from .selfupdate import DEFAULTS as UD, UpdateError
+    b = await request.json()
+    try:
+        UPDATE.configure({k: b[k] for k in UD if k in b})
+    except UpdateError as e:
+        raise HTTPException(400, str(e))
+    await SETTINGS.put("update", UPDATE.cfg, who(request).get("user", ""))
+    await audit(request, "system.update_config", UPDATE.cfg["repo"], detail=UPDATE.cfg)
+    return UPDATE.snapshot()
 
 
 @app.put("/api/system/patch")
@@ -2878,6 +2917,11 @@ app.include_router(build_aiopsx(ENGINE, ENGINE.aiopsx, who, audit))         # 2.
 from .edgesense import EdgeSense  # noqa: E402
 from .api_sensor import build_router as build_sensor  # noqa: E402
 
+from .selfupdate import SelfUpdate  # noqa: E402
+
+UPDATE = SelfUpdate(CFG.get("update") or {}, audit=ENGINE.audit.log,                    # 2.57.0 GitHub 최신 버전 확인·설치
+                    notify=lambda m: ENGINE.submit(LogEvent(source="aiops", connector="update", message=m, severity="info", entity="system/update",
+                                                            kind="event", attrs={"no_anomaly": 1})))
 from .threatmap import ThreatHub  # noqa: E402
 from .api_threat import build_router as build_threat  # noqa: E402
 

@@ -13,7 +13,39 @@
     try { sy.d = await A.api("GET", "/api/system/version", undefined, {background: true}); }
     catch (e) { if (sy.busy) { $("#sys-state").innerHTML = `<div class="sys-run">서비스 재기동 중… 다시 연결되면 자동으로 갱신합니다 <i class="spin"></i></div>`; return; }
       $("#sys-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (A.can("system")) { try { sy.u = await A.api("GET", "/api/system/update", undefined, {background: true}); } catch { /* 이전 서버 */ } }
     render();
+  }
+
+  // 2.57.0 GitHub 최신 버전 — 확인 → 설치(내려받기 → 서명 검증 → root 패치 서비스)
+  const JOB = {downloading: "내려받는 중", verifying: "서명·무결성 확인 중"};
+  function ghHtml(run) {
+    const u = sy.u; if (!u) return "";
+    const l = u.latest, j = u.job || {}, busy = !!JOB[j.state], c = u.config;
+    const head = busy ? `<div class="sys-prog"><i style="width:${j.state === "verifying" ? 100 : Math.round((j.done || 0) / (j.total || 1) * 100)}%"></i></div><p class="small">${esc(j.version)} ${JOB[j.state]}${j.state === "downloading" ? ` ${mb(j.done || 0)} / ${mb(j.total || 0)}` : "…"}</p>`
+      : !l ? `<p>${u.error ? `<span class="vc-err">${esc(u.error)}</span>` : "아직 확인하지 않았습니다."}</p>`
+      : u.newer ? `<p><b class="sys-newv">새 버전 ${esc(l.version)}</b> <span class="muted">현재 ${esc(u.current)} · ${mb(l.size)} · ${esc(l.created.slice(0, 16).replace("T", " "))}</span></p>
+          ${l.changes.length ? `<ul class="sys-chg">${l.changes.map(x => `<li><b>${esc(x.version)}</b> ${esc(x.title)}</li>`).join("")}</ul>` : ""}
+          ${u.key_trusted === false ? `<p class="vc-err">이 번들을 서명한 키를 이 서버가 아직 신뢰하지 않습니다. 서버에서 <code>sudo vcf-aiopsctl trust-key add &lt;키.pub&gt;</code> 로 한 번 등록하세요(지문 ${esc(l.signing_key_sha256)}).</p>` : ""}`
+      : `<p>최신 버전입니다(${esc(u.current)}${l.version !== u.current ? ` · GitHub ${esc(l.version)}` : ""}).</p>`;
+    return `<div class="sys-gh">${head}${j.state === "error" ? `<p class="vc-err">설치하지 못했습니다: ${esc(j.error || "")}</p>` : ""}
+      <p>${u.newer ? `<button class="btn-sm solid" id="gh-install" ${busy || run || !u.web_apply || u.key_trusted === false ? "disabled" : ""}>최신 버전 설치</button> ` : ""}
+        <button class="btn-sm" id="gh-check" ${busy ? "disabled" : ""}>최신 버전 확인</button> <small class="muted">${u.checked ? `마지막 확인 ${dt(u.checked)} · ` : ""}github.com/${esc(c.repo)} (${esc(c.branch)})</small></p>
+      <details id="gh-cfg"><summary class="small">확인 설정</summary><div class="sys-ghf">
+        <label>저장소(소유자/이름) <input id="gh-repo" value="${esc(c.repo)}"></label><label>브랜치 <input id="gh-branch" value="${esc(c.branch)}"></label>
+        <label>프록시(필요할 때만) <input id="gh-proxy" placeholder="http://proxy:3128" value="${esc(c.proxy)}"></label>
+        <label class="chk"><input type="checkbox" id="gh-auto" ${c.auto_check ? "checked" : ""}> 매일 자동 확인(알림만, 설치는 직접)</label>
+        <button class="btn-sm" id="gh-save">저장</button></div>
+        <p class="small muted">서버에서 raw.githubusercontent.com:443 으로 나갈 수 있어야 합니다. 이 서버가 신뢰하는 키로 서명된 새 버전만 설치됩니다.</p></details></div>`;
+  }
+  function ghPoll() {
+    clearInterval(sy.gp);
+    sy.gp = setInterval(async () => {
+      try { sy.u = await A.api("GET", "/api/system/update", undefined, {background: true}); } catch { return; }
+      const s = (sy.u.job || {}).state;
+      if (!JOB[s]) { clearInterval(sy.gp); if (s === "queued") { sy.lastVer = sy.u.current; A.ok("패치 요청됨", "root 패치 서비스가 적용합니다"); startPoll(); } else if (s === "error") A.fail("설치 실패", sy.u.job.error); load(); return; }
+      const g = $("#sys-gh"); if (g) g.innerHTML = ghHtml(true);
+    }, 1000);
   }
 
   function stateHtml(s) {
@@ -36,7 +68,8 @@
     $("#sys-body").innerHTML = `
       <div class="sys-cards"><div class="sys-card"><small>현재 버전</small><b>${esc(d.version)}</b><span>${esc(d.appliance || "설치본(install.sh)")}</span></div>
         <div class="sys-card wide"><small>패치 상태</small><div id="sys-state">${stateHtml(st)}</div></div></div>
-      ${can ? `<section class="sys-sec"><h4>패치 적용</h4>
+      ${can && sy.u ? `<section class="sys-sec"><h4>최신 버전 <small class="muted">GitHub</small></h4><div id="sys-gh">${ghHtml(run)}</div></section>` : ""}
+      ${can ? `<section class="sys-sec"><h4>패치 파일로 적용 <small class="muted">인터넷이 안 되는 서버</small></h4>
         ${d.web_apply ? "" : `<p class="vc-err">이 서버에는 웹 패치 적용 유닛이 없습니다. 서버에서 <code>sudo vcf-aiopsctl patch &lt;번들&gt;</code> 로 적용하세요(업로드 검사는 가능).</p>`}
         <label class="sys-drop" id="sys-drop"><input type="file" id="sys-file" accept=".tgz,.tar.gz" hidden>
           <b>패치 번들(vcf-aiops-patch-&lt;버전&gt;.tgz)을 끌어 놓거나 눌러서 선택</b>
@@ -49,6 +82,7 @@
       <section class="sys-sec" id="sys-selfcheck"><h4>자가 점검 <small class="muted">DB 무결성·WAL·백업 검증·메모리·인증서(5분 주기, quick_check 는 매일)</small>${can ? `<button class="btn-sm" id="sc-run" style="margin-left:auto">지금 점검</button>` : ""}</h4><div id="sc-body"><span class="spin"></span></div></section>
       <p class="small muted">CLI: <code>sudo vcf-aiopsctl patch &lt;번들&gt;</code> · <code>sudo vcf-aiopsctl rollback</code> · <code>vcf-aiopsctl patch-history</code> · 1.2 이하 설치본은 번들을 풀어 <code>sudo bash vcf-aiops-patch-&lt;버전&gt;/apply.sh</code></p>`;
     if (run && !sy.busy) startPoll();
+    if (sy.u && JOB[(sy.u.job || {}).state]) ghPoll();
     loadSelfcheck();
   }
 
@@ -116,6 +150,23 @@
     b.addEventListener("dragleave", e => { const d = e.target.closest("#sys-drop"); if (d) d.classList.remove("over"); });
     b.addEventListener("drop", e => { const d = e.target.closest("#sys-drop"); if (!d) return; e.preventDefault(); d.classList.remove("over"); upload(e.dataTransfer.files[0]); });
     b.addEventListener("click", async e => {
+      if (e.target.id === "gh-check") {
+        e.target.disabled = true; e.target.textContent = "확인 중…";
+        try { sy.u = await A.api("POST", "/api/system/update/check"); if (!sy.u.newer) A.ok("최신 버전 확인", "이미 최신 버전입니다"); } catch (err) { A.fail("확인 실패", err); }
+        load(); return;
+      }
+      if (e.target.id === "gh-install") {
+        const v = sy.u.latest.version;
+        if (!await A.confirm("최신 버전 설치", `${sy.u.current} → ${v}. GitHub 에서 내려받아 서명을 확인한 뒤 설치합니다. 프로그램·DB 를 백업하고 서비스가 1~3분 재기동되며, 실패하면 자동으로 되돌립니다. 계속할까요?`, true)) return;
+        try { await A.api("POST", "/api/system/update/install", {version: v}); sy.u.job = {state: "downloading", version: v, done: 0, total: sy.u.latest.size}; $("#sys-gh").innerHTML = ghHtml(true); ghPoll(); }
+        catch (err) { A.fail("설치 실패", err); load(); }
+        return;
+      }
+      if (e.target.id === "gh-save") {
+        try { sy.u = await A.api("PUT", "/api/system/update/config", {repo: $("#gh-repo").value, branch: $("#gh-branch").value, proxy: $("#gh-proxy").value, auto_check: $("#gh-auto").checked}); A.ok("저장됨", "확인 설정"); load(); }
+        catch (err) { A.fail("저장 실패", err); }
+        return;
+      }
       if (e.target.id === "sys-apply") {
         const m = sy.up.manifest;
         if (!await A.confirm("패치 적용", `${sy.d.version} → ${m.version} 로 패치합니다. 프로그램·DB 를 백업한 뒤 서비스가 1~3분 재기동되며, 실패하면 자동으로 되돌립니다. 계속할까요?`, true)) return;
@@ -138,6 +189,6 @@
     if (!$("#nav-sys")) return;
     wire();
     $("#nav-sys").onclick = () => { $$(".drawer").forEach(d => { if (d.id !== "drawer-sys") d.hidden = true; }); $("#drawer-sys").hidden = false; load(); };
-    A.ready.then(me => { if (me === null) return; A.api("GET", "/api/system/version", undefined, {background: true}).then(d => { const v = $("#app-ver"); if (v) v.textContent = d.version; }).catch(() => {}); });
+    A.ready.then(me => { if (me === null) return; A.api("GET", "/api/system/version", undefined, {background: true}).then(d => { const v = $("#app-ver"); if (v) { v.textContent = d.version; if (d.update_available && A.can("system")) { v.textContent += ` ↑${d.update_available}`; v.title = `새 버전 ${d.update_available} — 시스템·패치에서 설치`; } } }).catch(() => {}); });
   });
 })();

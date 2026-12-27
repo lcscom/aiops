@@ -6,6 +6,24 @@ OVA 를 다시 배포하지 않고, 이미 운영 중인 VCF AIops(OVA·`install
 
 > **2.29.0 이하에서 2.30.0 이상으로 올릴 때는 먼저 [서명 키 교체](#서명-키-교체-2300--2290-이하에서-한-번)를 한 번 해야 합니다.** 하지 않으면 "서명 검증 실패"로 거부됩니다.
 
+## GitHub 에서 바로 설치 (2.57.0)
+**웹 콘솔 › 시스템·패치 › 최신 버전**: '최신 버전 확인' → '최신 버전 설치'. 서버가 GitHub(`releases/latest.json` 과 조각)에서 직접 내려받아 서명·무결성을 확인한 뒤, 파일로 올릴 때와 같은 root 패치 서비스가 적용합니다(자동 백업, 실패 시 자동 롤백).
+
+| 항목 | 내용 |
+|---|---|
+| 필요한 통신 | 서버 → `raw.githubusercontent.com:443`(필요하면 '확인 설정'에 프록시). 안 되는 망에서는 아래 파일 방식 |
+| 권한 | 관리자(system). 감사로그 `system.update_check`·`system.update_install`·`system.update_config` |
+| 믿는 근거 | 번들의 Ed25519 서명뿐 — GitHub 내용이 바뀌어도 이 서버가 신뢰하는 키로 서명된 **현재보다 새** 번들이 아니면 설치하지 않음. 하향·재적용은 파일 방식에서만 |
+| 자동 확인 | 기본 꺼짐. 켜면 하루 한 번 확인해 위쪽 버전 표시에 `↑새버전` 을 붙이고 이벤트를 남김. **설치는 자동으로 하지 않음** |
+
+**2.56.0 이하(버튼이 아직 없음)**: 서버에서 한 번만 실행하면 내려받기·합치기·키 등록·적용까지 합니다(2.30.0 이상).
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/lcscom/aiops/main/scripts/linux/update.sh
+sudo bash update.sh
+```
+새 서명 키를 등록할지 물을 때 지문이 `6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab` 인지 확인하고 `yes` 를 입력하세요.
+
 ## 번들
 `vcf-aiops-patch-<버전>.tgz` (+ `.sha256`)
 

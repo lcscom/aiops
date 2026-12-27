@@ -5576,5 +5576,16 @@ window.AIOPS_I18N_EN = {
 "급증 판정(평소의 몇 배)": "Surge threshold (× usual)",
 "급증 최소 건수(60분)": "Surge minimum (60 min)",
 "차단 목록에서 항상 뺄 IP·대역(쉼표 구분)": "Always exclude from blocklist (IPs/CIDRs, comma-separated)",
-"서버 재시작 뒤 본 것": "seen since server restart"
+"서버 재시작 뒤 본 것": "seen since server restart",
+/* 2.57.0 */
+"최신 버전 설치": "Install latest version",
+"최신 버전 확인": "Check for updates",
+"패치 파일로 적용": "Apply from patch file",
+"인터넷이 안 되는 서버": "for servers without internet access",
+"확인 설정": "Update settings",
+"저장소(소유자/이름)": "Repository (owner/name)",
+"브랜치": "Branch",
+"프록시(필요할 때만)": "Proxy (only if needed)",
+"매일 자동 확인(알림만, 설치는 직접)": "Check daily (notify only, install manually)",
+"아직 확인하지 않았습니다.": "Not checked yet."
 };

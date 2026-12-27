@@ -20,6 +20,7 @@ split -b 26214400 -d -a 2 "$W/$NAME" "$R/$NAME.part"
 sed -i -e "s/^\(\$BuiltInHash *= \)\"[0-9a-f]*\"/\1\"$H\"/" -e "s/^\(\$ExpectedSize *= \)[0-9]*/\1$S/" "$R/Merge-Patch.ps1"
 grep -q "$H" "$R/Merge-Patch.ps1" && grep -q "= $S" "$R/Merge-Patch.ps1" || { echo "Merge-Patch.ps1 갱신 실패" >&2; exit 1; }
 (cd "$R" && sha256sum *.part* Merge-Patch.ps1 *.apk *.pub > SHA256SUMS && echo "$H  $NAME" >> SHA256SUMS && [[ "$(cat *.part* | sha256sum | cut -d' ' -f1)" == "$H" ]])
+python3 scripts/dev/make-latest.py "$H"
 if [[ "$OLD" != "$V" ]]; then sed -i "s/\(patch-\|\`\|산출물 — \)${OLD//./\\.}/\1$V/g" releases/README.md; fi
 git add -A; bash scripts/dev/build-deploy-zip.sh; git add -A
 if git grep --cached -lE "BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY" -- . | grep -v '^tests/' | xargs -r grep -lE '^-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' 2>/dev/null | grep .; then echo "개인키로 보이는 파일이 있습니다" >&2; exit 1; fi
