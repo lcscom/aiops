@@ -188,3 +188,64 @@ def test_many_ports_use_cached_and_probe_lists_everything():
     names = [i["name"] for i in items]
     assert "세그먼트 포트 통계 — 실시간" in names and "VPC 포트 통계 — 캐시" in names and any("시각 없음" in i["result"] for i in items)
     assert c.ports.rules[0]["rule"] == "allow-web" and c.ports.rules[0]["hits"] == 91234
+
+
+def _aged(age, tn_fresh):
+    """9.1.1 실장비처럼 realtime 을 요청해도 age 초 전 값을 주는 NSX"""
+    now = time.time()
+    c, seen, mk = _pc(lambda q: (90_000, 80_000, int(now * 1000)) if tn_fresh and q.get("transport_node_id") else (1000, 2000, int((now - age) * 1000)))
+    vif = c._vif_map
+
+    async def vm():
+        return {k: {**v, "host": "tn-1"} for k, v in (await vif()).items()}
+    c._vif_map = vm
+
+    async def run():
+        c._http = mk()
+        await c.ports.collect()
+    return c, seen, run
+
+
+def test_old_nsx_values_use_vcenter_speed():
+    c, seen, run = _aged(545, False)
+    asyncio.run(run())
+    P = c.ports
+    assert P.old() and not any(P.tn.values()) and any(q.get("transport_node_id") == "tn-1" and q["stats_type"] == "DATAPATH_STATS" for q in seen)
+    P.fallback, P.fallback_ts = {"00:50:56:00:00:15": (8e6, 1e6, 10, 5)}, time.time()
+    P.record()
+    v = P.view()
+    kr = next(x for x in v["vms"] if x["vm"] == "kr-dash")
+    assert kr["src"] == "vcenter" and kr["rx_bps"] == 8e6 and kr["rx_total"] == 2000 and v["ready"] and v["live_src"] == "vcenter" and 500 < v["age"] < 600
+    assert len(P.vm_series) == 1
+    P.fallback = {}                                                            # vCenter 가 없으면 갱신 간격 평균이라고 표시
+    for r in P.rows.values():
+        r.update(rx_bps=5.0, tx_bps=5.0)
+    assert {x["src"] for x in P.view()["vms"]} == {"avg"}
+
+
+def test_transport_node_param_is_used_only_when_it_returns_fresh_values():
+    c, seen, run = _aged(545, True)
+    asyncio.run(run())
+    assert c.ports.tn == {"infra": True, "vpc": True}
+    seen.clear()
+    asyncio.run(run())
+    assert not c.ports.old() and all(q.get("transport_node_id") for q in seen[-7:])
+
+
+def test_hub_asks_vcenter_when_nsx_is_old(tmp_path):
+    from types import SimpleNamespace as NS
+    from test_v2590_forti_nsx import _hub
+    e, h = _hub(tmp_path)
+    c, seen, run = _aged(545, False)
+    asyncio.run(run())
+
+    async def ov(w, s):
+        return {"vnics": [{"mac": "00:50:56:00:00:15", "has_data": True, "rx_bps": 7e6, "tx_bps": 1e6, "rx_pps": 1, "tx_pps": 1}]}
+    e.connectors, e.segtraffic = [c], NS(vcenters=lambda: [1], overview=ov)
+
+    async def go():
+        await h.nsx_fallback(time.time())
+        await h._fb_task
+    c.ports.vm_series = {"x": []}
+    asyncio.run(go())
+    assert next(x for x in c.ports.view()["vms"] if x["vm"] == "kr-dash")["rx_bps"] == 7e6

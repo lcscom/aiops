@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.62.0",
- "created": "2026-12-27T22:44:50+0900",
- "sha256": "a4d1c314325d99a3fc635f3fa9920867bf0783889cb51522751fbf0bb6a06c53",
- "size": 66555022,
+ "version": "2.63.0",
+ "created": "2026-12-27T22:53:17+0900",
+ "sha256": "c56062e62d58b67951f97357a72130a9c26a20299c07815cc42a4be120b80893",
+ "size": 66558090,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.62.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.63.0.tgz.part00",
    "size": 26214400,
-   "sha256": "a35e1cfd28cb332ed85684a220d2d4b47be07b5ff8b678332d37078a42fd176c"
+   "sha256": "6eb99cb618b972d828842b4a11c1d6c8e80dea291102372d5f76c0e64f193a7c"
   },
   {
-   "name": "vcf-aiops-patch-2.62.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.63.0.tgz.part01",
    "size": 26214400,
-   "sha256": "9ffd54f449d7f4814ceee1f9a59ab43ec26ec0ace0ad770d51a09944a87419d8"
+   "sha256": "094ce89e7723e3f688f324c155c3cd4f6ad0b05cb2673753dcdb6a0e0dc895e0"
   },
   {
-   "name": "vcf-aiops-patch-2.62.0.tgz.part02",
-   "size": 14126222,
-   "sha256": "030b00ade5ca883643f0ce629f0515a6217272d688f04f7371f21a15131ef92b"
+   "name": "vcf-aiops-patch-2.63.0.tgz.part02",
+   "size": 14129290,
+   "sha256": "fe184853ea6effde55933dfd1fb646593b2398b36e5cf97ada12d217087acb63"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.63.0",
+   "title": "NSX 값이 오래됐을 때 지금 속도는 vCenter 로"
+  },
   {
    "version": "2.62.0",
    "title": "NSX 9.1.1 API 재검토: 실시간 통계·정확한 속도·DFW 규칙 적중·API 점검"
@@ -99,10 +103,6 @@
   {
    "version": "2.46.0",
    "title": "What-If: Supervisor · VKS(컨트롤 플레인·워커 노드) · vSphere Pod · Avi 추가"
-  },
-  {
-   "version": "2.45.1",
-   "title": "VM 액티비티: 누가·어디서(IP)·무엇으로 실행했는지"
   }
  ]
 }

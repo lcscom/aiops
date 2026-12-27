@@ -213,10 +213,11 @@ class NsxConnector(Connector):
         _, vifs = await self._paged("/api/v1/fabric/vifs")
         _, vms = await self._paged("/api/v1/fabric/virtual-machines")
         names = {v.get("external_id", ""): v.get("display_name", "") for v in vms}
+        hosts = {v.get("external_id", ""): v.get("host_id", "") for v in vms}
         m = {}
         for v in vifs:
             if v.get("lport_attachment_id"):
-                m[v["lport_attachment_id"]] = {"vm": names.get(v.get("owner_vm_id", ""), ""), "vm_id": v.get("owner_vm_id", ""),
+                m[v["lport_attachment_id"]] = {"vm": names.get(v.get("owner_vm_id", ""), ""), "vm_id": v.get("owner_vm_id", ""), "host": hosts.get(v.get("owner_vm_id", ""), "") or v.get("host_id", ""),
                                                "device": str(v.get("device_key", "")), "mac": str(v.get("mac_address", "")).lower(),
                                                "label": v.get("device_name", ""),
                                                "ips": [a for ia in (v.get("ip_address_info") or []) for a in (ia.get("ip_addresses") or []) if ":" not in a][:4]}

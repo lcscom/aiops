@@ -831,9 +831,12 @@ class ThreatHub:
                     self.record(ip, "allow", "fortigate", cc=cc_of_name(country), dev=nm)
 
     async def nsx_fallback(self, now: float) -> None:
-        """2.60.0 NSX 포트 통계가 안 되는 동안 같은 vNIC(MAC)의 vCenter 실시간 통계를 빌려 줌"""
-        ps = [c.ports for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "nsx" and getattr(c, "ports", None) and (c.ports.failed or not c.ports.vm_series)]
+        """2.60.0 NSX 포트 통계가 안 되거나(2.63.0) NSX 가 준 값이 오래됐으면 같은 vNIC(MAC)의 vCenter 통계(최근 5분 평균)로 지금 속도를 보여 줌"""
+        ps = [c.ports for c in getattr(self.e, "connectors", []) if getattr(c, "type", "") == "nsx" and getattr(c, "ports", None) and (c.ports.failed or not c.ports.vm_series or c.ports.old())]
         sg = getattr(self.e, "segtraffic", None)
+        if ps and (not sg or not sg.vcenters()):
+            for p in ps:
+                p.record()
         if not ps or not sg or not sg.vcenters() or now - getattr(self, "_fb_at", 0) < 60 or getattr(self, "_fb_busy", False):
             return
         self._fb_at, self._fb_busy = now, True
@@ -844,8 +847,11 @@ class ThreatHub:
                 m = {str(v["mac"]).lower(): (v["rx_bps"], v["tx_bps"], v["rx_pps"], v["tx_pps"]) for v in ov["vnics"] if v.get("mac") and v.get("has_data")}
                 for p in ps:
                     p.fallback, p.fallback_ts = m, time.time()
+                    p.record()
             except Exception as e:  # noqa: BLE001
                 print(f"[nsxports] vCenter 통계 보충 실패: {type(e).__name__}: {e}", flush=True)
+                for p in ps:
+                    p.record()
             finally:
                 self._fb_busy = False
         self._fb_task = asyncio.create_task(run())
