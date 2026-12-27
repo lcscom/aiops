@@ -287,10 +287,10 @@ def rdp():
     ok(ips["raw_me"] in x["known"] and ips["raw_me"] not in b, "NLA 가 꺼져 있어도 본인으로 인식")
     ok(0 < left("me_wrong") < 1000, "로그인했던 주소가 3번 틀리면 15분만 차단", str(b))
     ok(ips["other"] not in x["known"], "-User 로 지정하지 않은 계정의 성공은 본인으로 치지 않음")
-    d = wait(lambda: (y := api("GET", f"/api/security/windows/host?host={HOST}&hours=24")) and {ips["nla_me"], ips["raw_me"]} <= {r["ip"] for r in y["logins"]} and y, 60)
+    d = wait(lambda: (y := api("GET", f"/api/security/windows/host?host={HOST}&hours=24")) and {ips[k] for k in ("nla_me", "raw_me", "me_wrong", "other")} <= {r["ip"] for r in y["logins"] if r["kind"] == "login" and "원격 데스크톱" in r["msg"]} and y, 60)
     for r in (d or api("GET", f"/api/security/windows/host?host={HOST}&hours=24"))["logins"][:30]:
         print("  포털 로그인", time.strftime("%H:%M:%S", time.localtime(r["ts"])), r["kind"], r["user"], r["ip"], r["msg"])
-    ok(bool(d), "포털 '누가 들어왔나'에 실제 접속이 보임")
+    ok(bool(d), "포털 '누가 들어왔나'에 접속한 네 주소가 모두 원격 데스크톱으로 보임")
     n = {a["ip"]: a["n"] for a in api("GET", f"/api/security/windows/host?host={HOST}&hours=24")["attackers"]}
     ok(n.get(ips["nla_bad"], 0) == 3 and n.get(ips["raw_bad"], 0) >= 3, "포털의 실패 횟수가 실제와 같음", str(n))
     ps(s + " -Uninstall")

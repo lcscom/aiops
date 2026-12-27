@@ -67,6 +67,22 @@ def test_key_login_and_key_only_attempts(tmp_path):
     assert [x.attrs["category"] for x in _alerts(e)].count("external-login") == 1
 
 
+def test_risks_update_at_once_and_trusted_admin_is_quiet(tmp_path):
+    e, h = _hub(tmp_path)
+    w = h.win
+    w.handle(_j("sshd", f"Accepted publickey for kim from {B} port 5 ssh2", 1))
+    assert not asyncio.run(w.detail("db01"))["risks"]
+    w.handle(_j("sshd", f"Accepted password for kim from {B} port 6 ssh2", 2))      # 60초 안이라도 방식이 다르면 기록하고, 점검에 바로 반영
+    d = asyncio.run(w.detail("db01"))
+    assert {x["msg"] for x in d["logins"]} == {"SSH 키", "SSH 비밀번호"} and d["risks"][0]["key"] == "ssh-pw"
+    asyncio.run(w.set_trust("db02", B, True, "me"))
+    for host in ("db01", "db02"):
+        w.handle(_j("sshd", f"Accepted publickey for kim from {B} port 7 ssh2", 3, host))
+        w.handle(_j("crontab", "(root) REPLACE (root)", 4, host))
+    sev = {k: [x["sev"] for x in asyncio.run(w.detail(k))["events"]] for k in ("db01", "db02")}
+    assert sev == {"db01": ["error"], "db02": ["warning"]}
+
+
 def test_account_changes_and_sudo(tmp_path):
     e, h = _hub(tmp_path)
     w = h.win
@@ -82,6 +98,18 @@ def test_account_changes_and_sudo(tmp_path):
     d = asyncio.run(w.detail("db01"))
     assert sorted(x["sev"] for x in d["events"]) == sorted(s for *_, s in T)
     assert len([x for x in _alerts(e) if x.attrs["category"] == "host-tamper"]) == 4      # 고유번호가 없는 Linux 도 서로 다른 변경은 따로 알림
+
+
+def test_rdp_over_nla_is_listed_for_internal_and_external(tmp_path):
+    """NLA 는 유형 3 → 유형 10 순서로 남음. VPN·내부 주소의 접속이 표에서 빠지던 문제(실제 Windows 에서 확인)"""
+    _, h = _hub(tmp_path)
+    w = h.win
+    for ip in ("10.0.0.9", B):
+        w.handle(_ok(ip, "kim", "3"))
+        w.handle(_ok(ip, "kim", "10"))
+    w.handle(_ok("10.0.0.8", "kim", "3"))                                          # 파일 공유만 한 내부 주소는 그대로 뺌
+    w.handle(_ok("10.0.0.7", "kim", "7"))
+    assert {(x["ip"], x["msg"]) for x in asyncio.run(w.detail("web01"))["logins"]} == {("10.0.0.9", "원격 데스크톱"), (B, "원격 데스크톱"), ("10.0.0.7", "원격 데스크톱 재접속")}
 
 
 def test_overview_mixes_os_and_engine_gate(tmp_path):

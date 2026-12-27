@@ -86,7 +86,7 @@ def decode(ev: LogEvent) -> dict[str, Any] | None:
             u, lt = g(5), g(8)
             if lt not in LOGON or not u or u.endswith("$") or u.upper().startswith(("DWM-", "UMFD-")) or u.upper() in ("SYSTEM", "ANONYMOUS LOGON", "LOCAL SERVICE", "NETWORK SERVICE"):
                 return None
-            return {"kind": "login", "eid": eid, "user": dom(g(6), u), "ip": _ip(g(18)), "how": LOGON[lt], "session": g(7), "rdp": lt == "10"}
+            return {"kind": "login", "eid": eid, "user": dom(g(6), u), "ip": _ip(g(18)), "how": "원격 데스크톱 재접속" if lt == "7" and _ip(g(18)) else LOGON[lt], "session": g(7), "rdp": lt == "10" or lt == "7" and bool(_ip(g(18)))}
         if eid == 4625:
             return {"kind": "fail", "eid": eid, "user": g(5), "ip": _ip(g(19)), "how": LOGON.get(g(10), g(10)), "why": SUB.get(g(9).lower(), "") or SUB.get(g(7).lower(), "") or g(9)}
         if eid in (4634, 4647):
@@ -262,24 +262,34 @@ class WinSec:
         ip, ext = d["ip"], bool(d["ip"]) and not self.hub.local(d["ip"])
         ev.attrs["no_anomaly"] = 1
         user = d["user"].split("\\")[-1].lower()
-        prev = self.recent.get(f"{ev.host}|{user}|{ip}")
-        self.recent[f"{ev.host}|{user}|{ip}"] = (ev.ts, d["rdp"])
-        if len(self.recent) > 5000:
-            self.recent.clear()
+        rk = f"{ev.host}|{user}|{ip}" + (f"|{d['how']}" if d.get("ssh") else "")      # SSH 는 접속마다 한 줄 — 방식이 다르면 다른 로그인
+        prev = self.recent.get(rk)
+        lan_net = d["how"] == "네트워크" and not ext       # 내부 파일 공유·서비스 접속은 대량 정상 — 외부만 기록
+        if not lan_net:                                   # 2.73.0 적지 않은 것을 '이미 적음'으로 기억하면 바로 뒤의 원격 데스크톱(NLA)까지 빠짐
+            self.recent[rk] = (ev.ts, d["rdp"])
+            if len(self.recent) > 5000:
+                self.recent.clear()
         if d["rdp"]:
             h["open"][f"{user}|{ip}" + (f"|{d['session']}" if d.get("ssh") else "")] = {"user": d["user"], "ip": ip, "since": ev.ts, "session": d.get("session", "")}
             if len(h["open"]) > 100:
                 h["open"].popitem(last=False)
         if prev and abs(ev.ts - prev[0]) < 60:          # NLA(유형 3) → 원격 데스크톱(유형 10·LSM 21)은 한 번의 로그인
+            if d["rdp"] and not prev[1]:                  # NLA 의 '네트워크' 한 줄을 실제 방식으로 고쳐 적음(아직 저장 전일 때)
+                for i in range(len(self.new) - 1, max(-1, len(self.new) - 200), -1):
+                    x = self.new[i]
+                    if x[1] == ev.host and x[2] == "login" and x[4] == ip and x[3].split("\\")[-1].lower() == user and x[7].startswith("네트워크"):
+                        self.new[i] = (*x[:7], x[7].replace("네트워크", d["how"], 1))
+                        break
             return ev
-        if d["how"] == "네트워크" and not ext:             # 내부 파일 공유·서비스 접속은 대량 정상 — 외부만 기록
+        if lan_net:
             return ev
         f = h["fails"].get(ip) if ip else None
         nf = f["n"] if f and ev.ts - f["last"] < 86400 else 0
         ok = (ev.host.lower(), ip) in self.trust and nf < 10
         sev = "info" if ok else "critical" if ext and nf >= 3 else "error" if nf >= 10 else "warning" if ext else "info"
         self._add(ev, "login", d["user"], ip, sev, d["eid"], d["how"] + (f" · 직전 실패 {nf}회" if nf else ""))
-        if ext:
+        self.lxc.pop(ev.host, None)                       # 새 로그인은 점검 결과에 바로 반영
+        if ext and not ok:                                # '내 접속'으로 표시한 주소 뒤의 변경은 경보를 한 단계 올리지 않음
             h["ext_login"] = max(h["ext_login"], ev.ts)
         if old:
             return ev
@@ -367,7 +377,8 @@ class WinSec:
             h = self._host(r["host"])
             if r["ip"] and not self.hub.local(r["ip"]):
                 h["known"].add((r["user"].split("\\")[-1].lower(), r["ip"]))
-                h["ext_login"] = max(h["ext_login"], r["ts"])
+                if (r["host"].lower(), r["ip"]) not in self.trust:
+                    h["ext_login"] = max(h["ext_login"], r["ts"])
         for r in await self.store.q("SELECT host, ip, SUM(n) n, MAX(hr)*3600+3599 last FROM win_fail WHERE hr>? GROUP BY host, ip ORDER BY last DESC LIMIT 20000", (int(cut // 3600),)):
             self._host(r["host"])["fails"].setdefault(r["ip"], {"n": r["n"], "last": min(time.time(), r["last"]), "users": set()})
 

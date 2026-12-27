@@ -5680,5 +5680,19 @@ window.AIOPS_I18N_EN = {
 "고치는 방법": "How to fix",
 "7일 미루기": "Snooze 7 days",
 "인터넷에서 닿는 포트": "Ports reachable from the internet",
-"자동 차단": "Auto-block"
+"자동 차단": "Auto-block",
+"서버 로그인·침입": "Server logins and intrusions",
+"SSH 점검": "SSH check",
+"+ Windows 추가": "+ Add Windows",
+"+ Linux 추가": "+ Add Linux",
+"Windows 서버 등록": "Register a Windows server",
+"Linux 서버 등록": "Register a Linux server",
+"지금 접속 중(SSH)": "Connected now (SSH)",
+"계정·권한 변경": "Account and privilege changes",
+"계정·권한·관리자 명령": "Accounts, privileges and admin commands",
+"최근 7일의 SSH 기록에서 문제를 찾지 못했습니다.": "No problems found in the last 7 days of SSH records.",
+"최근 7일의 로그인 기록으로 판단합니다. sshd 설정 파일과 방화벽은 읽지 않습니다.": "Based on the last 7 days of login records. The sshd configuration and firewall are not read.",
+"SSH 키": "SSH key",
+"SSH 비밀번호": "SSH password",
+"원격 데스크톱 재접속": "Remote Desktop reconnect"
 };

@@ -294,7 +294,7 @@
       <span class="act">${h ? `<small class="muted">${new Date(i.until * 1000).toLocaleDateString("ko-KR")}까지</small>${can ? `<button class="btn-sm" data-mute="${esc(i.key)}" data-days="0">다시 보기</button>` : ""}` : `<button class="btn-sm solid" data-todo="${esc(i.go)}" data-name="${esc(i.name)}">${i.cmd ? "고치는 방법" : "열기"}</button>${can ? `<button class="btn-sm" data-mute="${esc(i.key)}" data-days="7" title="등급이 올라가면 그 전에도 다시 나옵니다">7일 미루기</button>` : ""}`}</span></li>`;
     return `<section class="tm-card tm-todo ${urgent ? "bad" : ""}"><h4><span>지금 할 일 ${L.length ? `<small class="${urgent ? "bad" : ""}">${urgent ? `급함 ${urgent} · ` : ""}전체 ${L.length}</small>` : ""}</span></h4>
       ${L.length ? `<ul>${L.slice(0, max).map(i => row(i)).join("")}</ul>` : '<p class="muted">지금 확인할 보안 문제가 없습니다.</p>'}
-      <div class="tm-foot">${L.length > 5 ? `<button class="btn-sm" data-act="todo-all">${st.todoAll ? "접기" : `${L.length - 5}개 더 보기`}</button>` : ""}${t.hidden.length ? `<button class="btn-sm" data-act="todo-hid">${st.todoHid ? "미룬 항목 닫기" : `미룬 항목 ${t.hidden.length}`}</button>` : ""}<span class="muted">Windows·FortiGate 설정과 공격 기록에서 찾은 것입니다. 고치면 다음 점검 때 사라집니다.</span></div>
+      <div class="tm-foot">${L.length > 5 ? `<button class="btn-sm" data-act="todo-all">${st.todoAll ? "접기" : `${L.length - 5}개 더 보기`}</button>` : ""}${t.hidden.length ? `<button class="btn-sm" data-act="todo-hid">${st.todoHid ? "미룬 항목 닫기" : `미룬 항목 ${t.hidden.length}`}</button>` : ""}<span class="muted">서버·FortiGate 설정과 공격 기록에서 찾은 것입니다. 고치면 다음 점검 때 사라집니다.</span></div>
       ${st.todoHid && t.hidden.length ? `<ul class="hid">${t.hidden.map(i => row(i, true)).join("")}</ul>` : ""}</section>`;
   }
   const drawTodo = () => { const x = $("#tm-todo"); if (x) x.innerHTML = todoCard(); };
