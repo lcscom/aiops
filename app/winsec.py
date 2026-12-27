@@ -16,6 +16,7 @@ import time
 from collections import Counter, OrderedDict, deque
 from typing import Any
 
+from . import linuxsec as LX
 from . import winposture as WP
 from .agents import TOKEN_RX
 from .models import LogEvent
@@ -137,7 +138,9 @@ class WinSec:
         self.trust: set[tuple] = set()                  # (호스트, ip) 본인 접속으로 확인
         self.posture: dict[str, tuple[float, dict]] = {}   # 호스트(소문자) → (시각, 노출 점검)
         self.pdirty: set[str] = set()
+        self.lxc: dict[str, tuple] = {}
         self.expo: dict[str, tuple[float, list]] = {}
+        self.sshpid: OrderedDict = OrderedDict()        # (호스트, pid) → 이미 센 SSH 연결
         self.blocks: OrderedDict = OrderedDict()        # ScriptBlock ID → 자동 생성 여부(나뉘어 오는 뒷부분 처리)
         self.recent: dict[str, tuple] = {}              # 4624 와 LSM 21 이 같은 로그인을 두 번 말함
 
@@ -150,16 +153,29 @@ class WinSec:
     def handle(self, ev: LogEvent) -> LogEvent | None:
         """엔진 submit 직전. None 이면 개별 저장 생략(집계만)"""
         a = ev.attrs
+        lx = None
+        if "EventID" not in a:                                   # Linux — 로그인·계정과 상관없는 메시지는 그대로 통과
+            lx = LX.decode(ev, _ip)
+            if not lx:
+                return ev
         h = self._host(ev.host)
+        h["os"] = "linux" if lx else "windows"
         h["last"] = time.time()
         h["events"] += 1
-        h["chan"][str(a.get("Channel") or "?")[:80]] += 1
+        h["chan"][str(a.get("Channel") or a.get("ident") or a.get("app") or "?")[:80]] += 1
         if isinstance(a.get("posture"), dict):
             self._posture(ev, a.pop("posture"))
             return ev
-        d = decode(ev)
+        d = lx or decode(ev)
         if not d:
             return ev
+        if d.get("ssh") and d["kind"] == "fail":                 # 'Failed password' 뒤의 연결 종료 메시지를 또 세지 않음
+            k = (ev.host, d["pid"])
+            if d.get("pre") and d["pid"] and k in self.sshpid:
+                return None
+            self.sshpid[k] = 1
+            if len(self.sshpid) > 5000:
+                self.sshpid.popitem(last=False)
         now, old = time.time(), time.time() - ev.ts > 600
         if time.time() - ev.ts > 7 * 86400:
             return None
@@ -193,6 +209,12 @@ class WinSec:
                 self._add(ev, "posture", "", "", sev, 1002, f"설정 변경: {msg}")
                 self._alert(ev, sev, "exposure", f"win-posture|{k}|{msg}", f"{ev.host}: {msg}", every=3600)
 
+    def _os(self, ev: LogEvent) -> str:
+        return (self.hosts.get(ev.host) or {}).get("os", "windows")
+
+    def _lab(self, ev: LogEvent) -> str:
+        return "Linux" if self._os(ev) == "linux" else "Windows"
+
     def _who(self, ip: str) -> str:
         o, cc = self.hub.owner.label(ip), self.hub.geo.country(ip)
         return ip + (f"({', '.join(x for x in (cc if cc != 'LAN' else '', o) if x)})" if o or cc not in ("", "LAN") else "")
@@ -201,12 +223,13 @@ class WinSec:
         ip = d["ip"] or "주소 없음"
         k = (int(ev.ts // 3600), ev.host, ip)
         p = self.pf.setdefault(k, [0, set()])
-        p[0] += 1
+        c = d.get("n", 1)
+        p[0] += c
         if d["user"] and len(p[1]) < 20:
             p[1].add(d["user"][:80])
-        h["nfail"] += 1
+        h["nfail"] += c
         f = h["fails"].setdefault(ip, {"n": 0, "last": 0.0, "users": set()})
-        f["n"] += 1
+        f["n"] += c
         f["last"] = max(f["last"], ev.ts)
         if d["user"] and len(f["users"]) < 30:
             f["users"].add(d["user"][:80])
@@ -214,23 +237,25 @@ class WinSec:
             h["fails"].pop(min(h["fails"], key=lambda i: h["fails"][i]["last"]))
         ev.attrs["no_anomaly"] = 1
         ext = bool(d["ip"]) and not self.hub.local(d["ip"])
+        if ext and d.get("ssh") and not d.get("pre"):
+            h["sshpw"] = h.get("sshpw", 0) + c
         if ext and not old:
-            self.hub.record(d["ip"], "block", "windows", sig=f"Windows 로그인 실패({d['how']})", dev=ev.host)
+            self.hub.record(d["ip"], "block", self._os(ev), c, sig=f"{self._lab(ev)} 로그인 실패({d['how']})", dev=ev.host)
             t = self.hub.host_ip(ev.host)
             if t:
-                self.hub.hist.pair(d["ip"], t, "RDP" if "원격" in d["how"] else "", True, 0)
+                self.hub.hist.pair(d["ip"], t, "RDP" if "원격" in d["how"] else "SSH" if d.get("ssh") else "", True, 0)
         if old:
             return None
         w = h["win"]
-        w.append((now, ip))
+        w.extend([(now, ip)] * min(c, 200))
         n = sum(1 for t, i in w if i == ip and t >= now - WINDOW)
         if n >= BF:
             crit = n >= BF_CRIT
-            self._alert(ev, "critical" if crit else "error", "brute-force", f"win-bf|{ev.host}|{ip}|{int(crit)}", f"Windows {ev.host}: 무차별 대입 — {self._who(ip)} 에서 5분간 로그인 {n}회 실패"
+            self._alert(ev, "critical" if crit else "error", "brute-force", f"win-bf|{ev.host}|{ip}|{int(crit)}", f"{self._lab(ev)} {ev.host}: 무차별 대입 — {self._who(ip)} 에서 5분간 로그인 {n}회 실패"
                         f"{' · 시도 계정 ' + ', '.join(sorted(f['users'])[:5]) if f['users'] else ''}", srcip=ip, count=n)
         ips = {i for t, i in w if t >= now - DIST_WINDOW}
         if len(ips) >= DIST_IPS:
-            self._alert(ev, "error", "brute-force", f"win-dist|{ev.host}", f"Windows {ev.host}: 분산 공격 — 10분간 {len(ips)}개 IP 에서 로그인 실패", 3600, count=len(ips))
+            self._alert(ev, "error", "brute-force", f"win-dist|{ev.host}", f"{self._lab(ev)} {ev.host}: 분산 공격 — 10분간 {len(ips)}개 IP 에서 로그인 실패", 3600, count=len(ips))
         return ev if n <= 20 else None                  # 같은 IP 의 반복은 집계만
 
     def _login(self, ev, h, d, now, old):
@@ -242,7 +267,7 @@ class WinSec:
         if len(self.recent) > 5000:
             self.recent.clear()
         if d["rdp"]:
-            h["open"][f"{user}|{ip}"] = {"user": d["user"], "ip": ip, "since": ev.ts, "session": d.get("session", "")}
+            h["open"][f"{user}|{ip}" + (f"|{d['session']}" if d.get("ssh") else "")] = {"user": d["user"], "ip": ip, "since": ev.ts, "session": d.get("session", "")}
             if len(h["open"]) > 100:
                 h["open"].popitem(last=False)
         if prev and abs(ev.ts - prev[0]) < 60:          # NLA(유형 3) → 원격 데스크톱(유형 10·LSM 21)은 한 번의 로그인
@@ -259,11 +284,11 @@ class WinSec:
         if old:
             return ev
         if ext:
-            self.hub.record(ip, "alert" if nf >= 3 and not ok else "allow", "windows", sig=f"Windows 로그인 성공({d['how']})", dev=ev.host)
+            self.hub.record(ip, "alert" if nf >= 3 and not ok else "allow", self._os(ev), sig=f"{self._lab(ev)} 로그인 성공({d['how']})", dev=ev.host)
         if sev in ("critical", "error"):
-            self._alert(ev, sev, "account-takeover", f"win-ok|{ev.host}|{ip}|{user}", f"Windows {ev.host}: 로그인 실패 {nf}회 뒤 성공 — {self._who(ip)} 계정 {d['user']} ({d['how']}). 본인이 아니면 즉시 차단·비밀번호 변경", srcip=ip, user=d["user"])
+            self._alert(ev, sev, "account-takeover", f"win-ok|{ev.host}|{ip}|{user}", f"{self._lab(ev)} {ev.host}: 로그인 실패 {nf}회 뒤 성공 — {self._who(ip)} 계정 {d['user']} ({d['how']}). 본인이 아니면 즉시 차단·비밀번호 변경", srcip=ip, user=d["user"])
         elif ext and not ok and (user, ip) not in h["known"]:
-            self._alert(ev, "warning", "external-login", f"win-ext|{ev.host}|{ip}|{user}", f"Windows {ev.host}: 외부에서 로그인 — {self._who(ip)} 계정 {d['user']} ({d['how']}, 이 주소에서 처음)", 86400, srcip=ip, user=d["user"])
+            self._alert(ev, "warning", "external-login", f"win-ext|{ev.host}|{ip}|{user}", f"{self._lab(ev)} {ev.host}: 외부에서 로그인 — {self._who(ip)} 계정 {d['user']} ({d['how']}, 이 주소에서 처음)", 86400, srcip=ip, user=d["user"])
         if ext:
             h["known"].add((user, ip))
         return ev
@@ -276,6 +301,10 @@ class WinSec:
     def _logoff(self, ev, h, d, now, old):
         ev.attrs["no_anomaly"] = 1
         u = d["user"].split("\\")[-1].lower()
+        if not d["eid"]:                                          # SSH — 같은 연결(pid)만
+            for k in [k for k in h["open"] if k.split("|")[0] == u and k.endswith(f"|{d['session']}")]:
+                o = h["open"].pop(k)
+                self._add(ev, "logoff", o["user"], o["ip"], "info", 0, "로그아웃")
         if d["eid"] in (23, 24, 4647):
             for k in [k for k in h["open"] if k.split("|")[0] == u]:
                 o = h["open"].pop(k)
@@ -313,11 +342,11 @@ class WinSec:
                 return ev
             self.flags[c] = ev.ts
         near = h["ext_login"] and 0 <= ev.ts - h["ext_login"] < 86400
-        if near and d["kind"] in ("account", "group", "service", "task", "logclear", "audit", "defender") and sev in ("warning", "error"):
+        if near and d["kind"] in ("account", "group", "service", "task", "logclear", "audit", "defender", "sudo") and sev in ("warning", "error"):
             sev = "critical" if sev == "error" else "error"
         self._add(ev, d["kind"], d["user"], "", sev, d["eid"], f"{d['title']}: {d['detail']}")
         if not old and sev in ("error", "critical"):
-            self._alert(ev, sev, "host-tamper", f"win-key|{ev.host}|{d['eid']}|{d['detail'][:80]}", f"Windows {ev.host}: {d['title']} — {d['detail']}{' · 작업자 ' + d['user'] if d['user'] else ''}{' (외부 로그인 뒤 24시간 안)' if near else ''}", 3600)
+            self._alert(ev, sev, "host-tamper", f"win-key|{ev.host}|{d['eid'] or d['title']}|{d['detail'][:80]}", f"{self._lab(ev)} {ev.host}: {d['title']} — {d['detail']}{' · 작업자 ' + d['user'] if d['user'] else ''}{' (외부 로그인 뒤 24시간 안)' if near else ''}", 3600)
         return ev
 
     # ------------------------------------------------------------
@@ -440,20 +469,39 @@ class WinSec:
         ag = {}
         reg = getattr(self.e, "agents", None)
         for a in reg.list() if reg is not None else []:         # 2.65.0 설치만 되고 이벤트가 아직 안 온 Windows 도 보이게
-            if a.get("os") == "windows" and a["state"] != "retired":
+            if a.get("os") in ("windows", "linux") and a["state"] != "retired":
                 ag[a["host"]] = {"state": a["state"], "last": max(a.get("last_seen") or 0, a.get("last_heartbeat") or 0), "peer": a.get("peer") or ""}
         low = {n.lower() for n in names}
         names |= {n for n in ag if n.lower() not in low}
         agl = {n.lower(): v for n, v in ag.items()}
+        osm = {k.lower(): a.get("os") for k, a in (getattr(reg, "items", None) or {}).items()}
         out = []
         for n in names:
             h, f, x = self.hosts.get(n) or {}, fl.get(n) or {}, ex.get(n) or {}
-            out.append({"host": n, "ip": self.hub.host_ip(n), "last": h.get("last") or 0, "open": [o for o in (h.get("open") or {}).values()], "fail24": f.get("n") or 0, "ips24": f.get("ips") or 0,
-                        "ok24": x.get("ok") or 0, "crit24": x.get("crit") or 0, "err24": x.get("err") or 0, "last_login": x.get("last"), "channels": dict((h.get("chan") or Counter()).most_common(12)), "events": h.get("events") or 0, "agent": agl.get(n.lower()), "nolog": not h.get("events") and not f and not x, **await self.exposure(n)})
+            osn = h.get("os") or osm.get(n.lower()) or "windows"
+            if osn != "linux":
+                osn = "windows"
+            out.append({"host": n, "os": osn, "ip": self.hub.host_ip(n), "last": h.get("last") or 0, "open": [o for o in (h.get("open") or {}).values()], "fail24": f.get("n") or 0, "ips24": f.get("ips") or 0,
+                        "ok24": x.get("ok") or 0, "crit24": x.get("crit") or 0, "err24": x.get("err") or 0, "last_login": x.get("last"), "channels": dict((h.get("chan") or Counter()).most_common(12)), "events": h.get("events") or 0, "agent": agl.get(n.lower()), "nolog": not h.get("events") and not f and not x, **(await self.exposure(n) if osn == "windows" else await self.linux(n))})
         out.sort(key=lambda r: (-r["crit24"], -r["err24"], -r["fail24"]))
         seen = {n.split(".")[0].lower() for n in names}
         miss = [v for v in self.hub.public_vms() if v["vm"].split(".")[0].lower() not in seen and (v.get("hostname") or "").split(".")[0].lower() not in seen]
         return {"hosts": out, "public_vms": miss, "now": now}
+
+    async def linux(self, host: str) -> dict[str, Any]:
+        """2.73.0 최근 7일의 SSH 기록으로 판단한 노출(설정 파일을 읽은 값이 아님). 1분 기억"""
+        c = self.lxc.get(host)
+        if c and time.time() - c[0] < 60:
+            return c[1]
+        now = time.time()
+        rows = await self.store.q("SELECT user, ip, msg, COUNT(*) n FROM win_event WHERE host=? AND kind='login' AND ts>? GROUP BY user, ip, msg", (host, now - 7 * 86400))
+        ext = [r for r in rows if r["ip"] and not self.hub.local(r["ip"])]
+        fl = [r for r in await self.store.q("SELECT ip, SUM(n) n FROM win_fail WHERE host=? AND hr>=? GROUP BY ip", (host, int(now // 3600) - 167)) if r["ip"][:1].isdigit() and not self.hub.local(r["ip"])]
+        s = {"atk": sum(r["n"] for r in fl), "atk_ips": len(fl), "atk_pw": self.hosts.get(host, {}).get("sshpw", 0), "pw_ext": sum(r["n"] for r in ext if "비밀번호" in r["msg"]),
+             "key": any("SSH 키" in r["msg"] for r in rows), "root_ext": sum(r["n"] for r in ext if r["user"] == "root")}
+        v = {"posture_ts": 0, "risks": LX.risks(s, True)}
+        self.lxc[host] = (now, v)
+        return v
 
     async def exposure(self, host: str, exposed: list[str] | None = None) -> dict[str, Any]:
         x = self.posture.get(host.lower())
@@ -504,6 +552,8 @@ class WinSec:
             r.update(tag(r["ip"]), mine=(host.lower(), r["ip"]) in self.trust)
         ip = self.hub.host_ip(host)
         h = self.hosts.get(host) or {}
+        osn = h.get("os") or ((getattr(getattr(self.e, "agents", None), "items", None) or {}).get(host.lower()) or {}).get("os") or "windows"
+        osn = "linux" if osn == "linux" else "windows"
         try:                                             # 2.67.0 공인 IP 가 VM 에 직접 붙음 = FortiGate 를 거치지 않아 차단 피드가 듣지 않음
             direct = bool(ip) and ipaddress.ip_address(ip).is_global
         except ValueError:
@@ -513,5 +563,5 @@ class WinSec:
         for x in vip:                                    # NAT 앞(공인 IP)에서 막힌 것도 이 서버를 노린 것
             fw["remotes"] += (await self.hub.resp.host(x, min(hours, 168)))["remotes"]
         return {"host": host, "ip": " · ".join([ip, *vip]) if ip else "", "hours": hours, "from": h0 * 3600, "series": [[k * 3600, *v] for k, v in sorted(ser.items())], "attackers": atk, "users": us.most_common(15),
-                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "posture": (self.posture.get(host.lower()) or (0, None))[1], **await self.exposure(host, [a["user"] for a in exposed["accounts"]]), "autoblock": {"n": len(auto), "last": max(auto.values(), default=0)}, "map": await self._geo(host, h0, okip, blk, isauto), "direct": direct,
+                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "posture": (self.posture.get(host.lower()) or (0, None))[1], **(await self.linux(host) if h.get("os") == "linux" or osn == "linux" else await self.exposure(host, [a["user"] for a in exposed["accounts"]])), "os": osn, "autoblock": {"n": len(auto), "last": max(auto.values(), default=0)}, "map": await self._geo(host, h0, okip, blk, isauto), "direct": direct,
                 "open": [{**o, **tag(o["ip"])} for o in (h.get("open") or {}).values()], "last": h.get("last") or 0, "channels": dict((h.get("chan") or Counter()).most_common(20)), "firewall": fw}

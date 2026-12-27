@@ -28,7 +28,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     permissions:
       contents: read
     steps:
@@ -36,7 +36,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt "aardwolf==0.2.17"      # 화면 없이 쓰는 원격 데스크톱 클라이언트(시험용)
       - run: python -X utf8 scripts/dev/win-e2e.py
         env:
           WIN_E2E: "1"
+
+  # 실제 Linux 에서 에이전트 설치 → SSH 공격·로그인·계정 변경 수집 → 화면이 알려 주는 고치는 명령
+  linux-agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python scripts/dev/linux-e2e.py
+        env:
+          LINUX_E2E: "1"

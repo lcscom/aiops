@@ -218,11 +218,89 @@ def raw_events():
     ok(x["q"] > 0, "본인 로그인 조회식이 실제로 동작")
 
 
+def rdp():
+    """진짜 원격 데스크톱 접속(실패·성공·끊김·재접속)이 남기는 이벤트로 '본인 판정'과 차단을 확인 — NLA 켬·끔 둘 다.
+    자기 주소는 차단하지 않으므로, 접속을 끝낸 뒤 그 주소를 서버에서 떼어 '남의 주소'로 만든 다음 판정을 본다"""
+    print("\n== 실제 원격 데스크톱 접속")
+    import asyncio
+
+    from aardwolf.commons.factory import RDPConnectionFactory
+    from aardwolf.commons.iosettings import RDPIOSettings
+    from aardwolf.protocol.x224.constants import SUPP_PROTOCOLS as SP
+    s, u, pw = f"& '{AB}\\rdp-autoblock.ps1'", "e2erdp", "Zx9kq26LmTr4"
+    ips = {k: f"203.0.113.{v}" for k, v in {"nla_bad": 11, "nla_me": 12, "raw_bad": 13, "raw_me": 14, "me_wrong": 15, "other": 16}.items()}
+    ps(f"net user {u} {pw} /add | Out-Null; net user e2eother {pw} /add | Out-Null; foreach($g in 'Remote Desktop Users'){{ net localgroup $g {u} e2eother /add | Out-Null }}; "
+       + "".join(f"New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress {i} -PrefixLength 32 | Out-Null; " for i in ips.values())
+       + "Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True; Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' fDenyTSConnections 0; Start-Service TermService; Start-Sleep 5")
+    port = pj("(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp').PortNumber")
+    ws = "'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp'"
+
+    async def go(ip, user, pwd, proto, hold):
+        io = RDPIOSettings()
+        io.supported_protocols = proto
+        async with RDPConnectionFactory.from_url(f"rdp+ntlm-password://{user}:{pwd}@{ip}:{port}/?timeout=20", io).get_connection(io) as c:
+            _, err = await asyncio.wait_for(c.connect(), 60)
+            print(f"  접속 {ip} {user} → {'실패 ' + type(err).__name__ + ' ' + str(err)[:90] if err else '연결됨'}", flush=True)
+            if not err:
+                await asyncio.sleep(hold)
+            return err is None
+
+    def conn(key, pwd=pw, proto=SP.SSL | SP.HYBRID | SP.HYBRID_EX, hold=15, user=u):
+        try:
+            return asyncio.run(go(ips[key], user, pwd, proto, hold))
+        except Exception as e:  # noqa: BLE001
+            print("  접속 예외", type(e).__name__, str(e)[:160])
+            return False
+    c = api("GET", "/api/agents/autoblock")["install"]
+    rc, o = ps(c.replace("-Install", f"-Install -User {u}") + f"\n{s} -Keep")
+    ok(rc == 0 and "동작 중" in o, "자동 차단 설치", o)
+    ps(f"Set-ItemProperty {ws} UserAuthentication 1; Start-Sleep 2")
+    for _ in range(3):
+        conn("nla_bad", "wrongpw1", hold=1)
+    conn("nla_me", "wrongpw1", hold=1)
+    conn("nla_me", "wrongpw1", hold=1)
+    ok(conn("nla_me"), "NLA 켬: 비밀번호 두 번 틀린 뒤 로그인")
+    conn("nla_me")                                                   # 끊긴 세션으로 재접속
+    conn("other", user="e2eother")
+    conn("me_wrong")
+    for _ in range(3):
+        conn("me_wrong", "wrongpw1", hold=1)
+    ps(f"Set-ItemProperty {ws} UserAuthentication 0; Set-ItemProperty {ws} SecurityLayer 1; Start-Sleep 2")
+    for _ in range(3):
+        conn("raw_bad", "wrongpw1", SP.SSL, 12)
+    ok(conn("raw_me", proto=SP.SSL, hold=25), "NLA 끔: 로그인 화면으로 접속")
+    conn("raw_me", proto=SP.SSL, hold=25)
+    ps("""foreach($x in @(@('Security',4625),@('Security',4624),@('Microsoft-Windows-TerminalServices-LocalSessionManager/Operational',21),@('Microsoft-Windows-TerminalServices-LocalSessionManager/Operational',25),@('Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational',140))) {
+        Get-WinEvent -FilterHashtable @{LogName=$x[0];Id=$x[1];StartTime=(Get-Date).AddMinutes(-15)} -EA 0 | ? { ($_.Properties | % { "$($_.Value)" }) -match '^203\\.0\\.113\\.1' } | % { $v=@($_.Properties | % { "$($_.Value)" }); "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) type=$(if($_.Id -eq 4625){$v[10]}elseif($_.Id -eq 4624){$v[8]}) user=$(if($_.Id -in 4624,4625){$v[5]}else{$v[0]}) ip=$(@($v -match '^203\\.0\\.113')[0])" } }""", show=True)
+    time.sleep(12)
+    x = json.loads(Path(AB, "state.json").read_text(encoding="utf-8-sig"))
+    print("상태", json.dumps({k: x[k] for k in ("fail", "rdp", "known", "blocked")}))
+    for i in ips.values():
+        ps(f"Remove-NetIPAddress -IPAddress {i} -Confirm:$false")
+    ps("Start-Sleep 25")
+    x = json.loads(Path(AB, "state.json").read_text(encoding="utf-8-sig"))
+    print("주소를 뗀 뒤", json.dumps({k: x[k] for k in ("fail", "rdp", "known", "blocked")}))
+    b, left = x["blocked"], lambda k: x["blocked"].get(ips[k], 0) - time.time()   # noqa: E731
+    ok(left("nla_bad") > 6 * 86400, "NLA 켬: 실제 3회 실패 → 7일 차단")
+    ok(left("raw_bad") > 6 * 86400, "NLA 끔: 실제 3회 실패 → 7일 차단")
+    ok(ips["nla_me"] in x["known"] and ips["nla_me"] not in b, "두 번 틀리고 들어온 본인은 막지 않음")
+    ok(ips["raw_me"] in x["known"] and ips["raw_me"] not in b, "NLA 가 꺼져 있어도 본인으로 인식")
+    ok(0 < left("me_wrong") < 1000, "로그인했던 주소가 3번 틀리면 15분만 차단", str(b))
+    ok(ips["other"] not in x["known"], "-User 로 지정하지 않은 계정의 성공은 본인으로 치지 않음")
+    d = wait(lambda: (y := api("GET", f"/api/security/windows/host?host={HOST}&hours=24")) and {ips["nla_me"], ips["raw_me"]} <= {r["ip"] for r in y["logins"]} and y, 60)
+    for r in (d or api("GET", f"/api/security/windows/host?host={HOST}&hours=24"))["logins"][:30]:
+        print("  포털 로그인", time.strftime("%H:%M:%S", time.localtime(r["ts"])), r["kind"], r["user"], r["ip"], r["msg"])
+    ok(bool(d), "포털 '누가 들어왔나'에 실제 접속이 보임")
+    n = {a["ip"]: a["n"] for a in api("GET", f"/api/security/windows/host?host={HOST}&hours=24")["attackers"]}
+    ok(n.get(ips["nla_bad"], 0) == 3 and n.get(ips["raw_bad"], 0) >= 3, "포털의 실패 횟수가 실제와 같음", str(n))
+    ps(s + " -Uninstall")
+
+
 P = server()
 HOST = ""
 try:
     ok(bool(wait(lambda: urllib.request.urlopen(BASE + "/readyz", context=CTX, timeout=5).status == 200, 120, 2)), "AIOps 서버 시작")
-    for f in (lambda: globals().__setitem__("HOST", agent()), raw_events, firewall, autoblock):
+    for f in (lambda: globals().__setitem__("HOST", agent()), raw_events, firewall, autoblock, rdp):
         try:
             f()
         except Exception as e:  # noqa: BLE001

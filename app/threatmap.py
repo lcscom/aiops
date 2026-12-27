@@ -86,7 +86,7 @@ def fg_sev(r: dict) -> int:
 
 
 KIND_IDX = {"block": 0, "alert": 1, "allow": 2}
-SRC_LABEL = {"windows": "Windows 로그인", "suricata": "Suricata", "filterlog": "pf 방화벽", "fortigate": "FortiGate", "nsx": "NSX IDS/IPS", "portal": "포털 로그인"}
+SRC_LABEL = {"windows": "Windows 로그인", "linux": "Linux SSH", "suricata": "Suricata", "filterlog": "pf 방화벽", "fortigate": "FortiGate", "nsx": "NSX IDS/IPS", "portal": "포털 로그인"}
 IP_CAP_MIN, IP_CAP_HOUR = 2000, 4000
 
 

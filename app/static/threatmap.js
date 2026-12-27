@@ -246,7 +246,7 @@
       const kind = o.kind ? o.kind(c) : c.alert > c.block ? "alert" : c.block ? "block" : "allow";
       const sw = (0.6 + Math.log10(1 + tot) / Math.log10(1 + mx) * 2.8).toFixed(2);
       const dist = Math.hypot(hx - x, hy - y), mxp = (x + hx) / 2, myp = (y + hy) / 2 - Math.min(160, dist * 0.32);
-      const tip = o.tip ? o.tip(c) : `${cname(c.cc)} — 차단 ${n(c.block)} · 탐지 ${n(c.alert)} · 허용 ${n(c.allow)} · 출발지 ${c.ips}곳 (${c.src.map(s => ({suricata: "Suricata", filterlog: "pf", fortigate: "FortiGate", nsx: "NSX", portal: "포털", windows: "Windows"})[s] || s).join(", ")})`;
+      const tip = o.tip ? o.tip(c) : `${cname(c.cc)} — 차단 ${n(c.block)} · 탐지 ${n(c.alert)} · 허용 ${n(c.allow)} · 출발지 ${c.ips}곳 (${c.src.map(s => ({suricata: "Suricata", filterlog: "pf", fortigate: "FortiGate", nsx: "NSX", portal: "포털", windows: "Windows", linux: "Linux SSH"})[s] || s).join(", ")})`;
       S.tips[c.cc] = tip + (c.drawn ? "" : ` · 선 표시 임계(${mn}) 미만`);
       if (dist < 12 && (!near || dist < near[0])) near = [dist, c.cc];
       if (c.drawn && c.cc !== "LAN" && dist > 2) arcs += `<path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-arc ${kind}" stroke-width="${sw}" style="animation-delay:-${(i % 7) * 0.4}s"/><path d="M${x},${y} Q${mxp.toFixed(1)},${myp.toFixed(1)} ${hx},${hy}" class="tm-hit" data-cc="${c.cc}"/>`;

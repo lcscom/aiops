@@ -13,6 +13,7 @@ from .detect import Detector
 from .isvara import IsvaraClient
 from .llm import LLMClient
 from .vsan import is_vsan_event
+from .linuxsec import relevant as linux_login
 from .models import SEV_RANK, Anomaly, LogEvent
 from .rag.store import RagManager
 from .realtime import Hub
@@ -189,7 +190,7 @@ class Engine:
             if ev is None:
                 self.pipe["aggregated"] = self.pipe.get("aggregated", 0) + 1
                 return True
-        if "EventID" in ev.attrs and ev.connector == "agent" and self.threats is not None and not ev.attrs.get("win_synthetic"):   # 2.61.0 Windows 로그인·침입
+        if self.threats is not None and not ev.attrs.get("win_synthetic") and ("EventID" in ev.attrs and ev.connector == "agent" or linux_login(ev)):   # 2.61.0 Windows · 2.73.0 Linux 로그인·침입
             ev = self.threats.win.handle(ev)
             if ev is None:
                 self.pipe["aggregated"] = self.pipe.get("aggregated", 0) + 1

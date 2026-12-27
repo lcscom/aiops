@@ -48,7 +48,7 @@ def test_heartbeat_only_windows_is_listed(tmp_path):
     r.heartbeat({"host": "solo", "kind": "vm", "os": "windows", "peer": "10.0.0.9"})
     o = asyncio.run(h.win.overview())
     x = {a["host"]: a for a in o["hosts"]}
-    assert set(x) == {"desktop-a", "solo"} and x["desktop-a"]["nolog"] and x["desktop-a"]["agent"]["state"] == "ok"
+    assert set(x) == {"desktop-a", "solo", "lin"} and x["lin"]["os"] == "linux" and x["desktop-a"]["nolog"] and x["desktop-a"]["agent"]["state"] == "ok"
     assert x["desktop-a"]["ip"] == "203.0.113.7" and x["solo"]["ip"] == "10.0.0.9" and o["public_vms"] == []
 
 
