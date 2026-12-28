@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.74.0",
- "created": "2026-12-28T09:08:06+0900",
- "sha256": "d040a37866428d0eac26b12951c4f426e1d014e93eabca3ec6beb9c276f0d744",
- "size": 66644660,
+ "version": "2.75.0",
+ "created": "2026-12-28T10:20:01+0900",
+ "sha256": "c26e62b11b64ba5ceeb24eb9340cccc1bc8124a837e2bf80c06cc7b089bf3ff6",
+ "size": 66665805,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.74.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.75.0.tgz.part00",
    "size": 26214400,
-   "sha256": "cf68c8b7e4d732ad2dd3b39039fd38674345b430d887d4441c900b79dedb8eb8"
+   "sha256": "808be900d7a0d7f32423122a56868ba4314cc5224079d009a497175584c7c37d"
   },
   {
-   "name": "vcf-aiops-patch-2.74.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.75.0.tgz.part01",
    "size": 26214400,
-   "sha256": "aa2b05eaafcaef2264033ceb76e6a743068ba1b379f29e96b5dce7b45e2f39e5"
+   "sha256": "77bfdff0535cc8e3b0008d19c2fb3ec0cef281c9ab16694f90383ef201e7d1a5"
   },
   {
-   "name": "vcf-aiops-patch-2.74.0.tgz.part02",
-   "size": 14215860,
-   "sha256": "a7be6cf50cd6fcec4f737ef1c195613b89a15a8d32182f06afd7d0f1da818967"
+   "name": "vcf-aiops-patch-2.75.0.tgz.part02",
+   "size": 14237005,
+   "sha256": "aa803c08441860452bca971303dcb467405df661e83d8b653f55655e1cfb6e44"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.75.0",
+   "title": "여러 서버를 함께 보는 침입 관제 10가지"
+  },
   {
    "version": "2.74.0",
    "title": "접속 한 건·주소 한 개 상세, Linux 노출 점검"
@@ -99,10 +103,6 @@
   {
    "version": "2.57.0",
    "title": "GitHub 최신 버전을 관리자 화면에서 바로 설치"
-  },
-  {
-   "version": "2.56.0",
-   "title": "위협 이력·공격 IP 상세·표적 VM·급증 경보·차단 목록"
   }
  ]
 }
