@@ -16,11 +16,11 @@ S '밖과 연결된 통신(프로그램 포함)' { Get-NetTCPConnection -State E
 S '사용자 폴더·임시 폴더에서 실행 중인 프로그램' { Get-Process | ? { $_.Path -match '\\(Users|Temp|ProgramData|Public|PerfLogs|Recycle)' } | select ProcessName,Id,StartTime,Path | ft -Auto }
 S '자동 실행 등록' { Get-CimInstance Win32_StartupCommand | select Name,Command,Location,User | ft -Auto -Wrap }
 S 'Microsoft 것이 아닌 예약 작업' { Get-ScheduledTask | ? { $_.TaskPath -notlike '\Microsoft\*' -and $_.State -ne 'Disabled' } | % { [pscustomobject]@{이름=$_.TaskPath+$_.TaskName; 계정=$_.Principal.UserId; 실행=($_.Actions | % { "$($_.Execute) $($_.Arguments)" }) -join ' / '} } | ft -Auto -Wrap }
-S 'Windows 폴더 밖에서 도는 서비스' { Get-CimInstance Win32_Service | ? { $_.PathName -and $_.PathName -notmatch '(?i)^"?[a-z]:\\(windows|program files)' } | select Name,State,StartName,PathName | ft -Auto -Wrap }
-S 'WMI 로 숨긴 자동 실행' { Get-CimInstance -Namespace root/subscription -ClassName __EventConsumer | select Name,CommandLineTemplate,ScriptText | fl }
+S 'Windows 폴더 밖에서 도는 서비스' { Get-CimInstance Win32_Service | ? { $_.PathName -and $_.PathName -notmatch '(?i)^"?[a-z]:\\(windows|program files|programdata\\microsoft\\windows defender)' } | select Name,State,StartName,PathName | ft -Auto -Wrap }
+S 'WMI 로 숨긴 자동 실행' { Get-CimInstance -Namespace root/subscription -ClassName __EventConsumer | ? Name -ne 'SCM Event Log Consumer' | select Name,CommandLineTemplate,ScriptText | fl }
 S '계정과 마지막 로그인' { Get-LocalUser | select Name,Enabled,LastLogon,PasswordLastSet | ft -Auto }
 S '관리자' { net localgroup ((Get-LocalGroup -SID S-1-5-32-544).Name) }
-S '7일 안에 생긴 실행 파일(사용자·임시·ProgramData)' { Get-ChildItem C:\Users,C:\ProgramData,C:\Windows\Temp -Recurse -File -Force -EA 0 -Include *.exe,*.dll,*.ps1,*.bat,*.vbs,*.js | ? { $_.CreationTime -gt $since } | sort CreationTime -Desc | select -First 80 CreationTime,Length,FullName | ft -Auto }
+S '7일 안에 생긴 실행 파일(사용자·임시·ProgramData)' { Get-ChildItem C:\Users,C:\ProgramData,C:\Windows\Temp -Recurse -File -Force -EA 0 -Include *.exe,*.dll,*.ps1,*.bat,*.vbs,*.js | ? { $_.CreationTime -gt $since -and $_.FullName -notlike '*\Users\All Users\*' } | sort CreationTime -Desc | select -First 80 CreationTime,Length,FullName | ft -Auto }
 S '백신이 찾은 것' { Get-MpThreatDetection | select InitialDetectionTime,ProcessName,Resources | fl }
 S '백신에서 뺀 위치' { Get-MpPreference | select ExclusionPath,ExclusionProcess,ExclusionExtension | fl }
 S '로그를 지운 기록' { Get-WinEvent -FilterHashtable @{LogName='Security';Id=1102} -MaxEvents 5 -EA 0 | select TimeCreated,Id | ft; Get-WinEvent -FilterHashtable @{LogName='System';Id=104} -MaxEvents 5 -EA 0 | select TimeCreated,Id | ft }
@@ -86,7 +86,7 @@ def to_html(d: dict, changes: list[dict], by: str) -> str:
          f"<p>로그인 실패 {nfail:,}회(주소 {len(d['attackers'])}곳, 많은 순 100곳까지) · 접속 {len(d['sessions'])}건 · 외부 접속 {len([s for s in d['sessions'] if s.get('ext')])}건 · 계정·설정 변경 {len(d['events'])}건</p>",
          "<h2>고칠 것</h2>", tb(["등급", "내용", "이유"], [(LEVEL[r["level"]], r["title"], r["why"]) for r in d["risks"]], "점검에서 찾은 문제 없음" if d["posture_ts"] else "노출 점검을 받지 않아 설정 문제는 알 수 없음"),
          "<h2>접속 기록</h2>", tb(["들어온 때", "끝난 때", "계정", "주소", "어디", "방식", "등급"], [(T(s["ts"]), T(s["end"]) if s["end"] else "접속 중" if s.get("open") else "기록 없음", s["user"], s["ip"] or "콘솔", " ".join(x for x in (s.get("cc") if s.get("cc") != "LAN" else "내부", s.get("own")) if x), s["msg"], "내 접속" if s.get("mine") else SEV.get(s["sev"], "")) for s in d["sessions"]]),
-         "<h2>공격한 주소</h2>", tb(["주소", "어디", "실패", "시도한 계정", "처음", "마지막", "결과"], [(a["ip"], " ".join(x for x in (a["cc"], a["own"]) if x), a["n"], ", ".join(a["users"][:8]), T(a["first"]), T(a["last"]), ("내 접속" if a["mine"] else "로그인 성공") if a["ok"] else "자동 차단" if a["auto"] else "실패만") for a in d["attackers"][:50]]),
+         "<h2>공격한 주소</h2>", tb(["주소", "어디", "실패", "시도한 계정", "처음", "마지막", "결과"], [(a["ip"], " ".join(x for x in ("내부" if a["cc"] == "LAN" else a["cc"], a["own"]) if x), a["n"], ", ".join(a["users"][:8]), T(a["first"]), T(a["last"]), ("내 접속" if a["mine"] else "로그인 성공") if a["ok"] else "자동 차단" if a["auto"] else "실패만") for a in d["attackers"][:50]]),
          "<h2>설정이 바뀐 기록</h2>", tb(["시각", "항목", "이전", "이후"], [(T(c["ts"]), c["what"], c["old"], c["new"]) for c in changes if c["ts"] >= d["from"]]),
          "<h2>시간순 기록</h2>", tb(["시각", "종류", "등급", "계정", "주소", "내용"], timeline(d, changes)[:400]),
          "<p class=m>에이전트가 보낸 로그로 만들었습니다. 에이전트를 설치하기 전이나 로그가 끊긴 동안의 일은 들어 있지 않습니다. 침입자가 로그를 지웠다면 '흔적 없음'이 안전하다는 뜻은 아닙니다.</p>"]
