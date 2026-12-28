@@ -44,6 +44,9 @@ class SecTodo:
                 add(f"win:{n}:oldposture", "info", n, f"노출 점검이 {int((now - h['posture_ts']) // 3600)}시간째 멈춤", "예약 작업 'AIOps Posture' 를 확인하세요. 지금 보이는 설정은 예전 값입니다", "win", name=n)
         if nolx:
             add("lx:noposture", "info", nolx[0] if len(nolx) == 1 else f"Linux {len(nolx)}대", "노출 점검을 받은 적 없음", f"SSH 설정·방화벽·계정을 볼 수 없습니다. '+ Linux 추가'의 명령을 한 번 더 실행하면 1시간마다 점검합니다: {', '.join(nolx[:8])}", "win", name=nolx[0])
+        lat = [(ip, s) for ip, s in hub.win.watch.src.items() if hub.local(ip) and len([1 for t in s["hosts"].values() if t >= now - 86400]) >= 3]
+        for ip, s in lat[:5]:
+            add(f"lat:{ip}", "bad", hub.win.watch._name(ip), f"내부 주소가 서버 {len(s['hosts'])}대에서 로그인 실패", "이 장비가 뚫려 다른 서버로 옮겨 가려는 모양과 같습니다. 백업·점검 프로그램의 비밀번호가 바뀐 것인지도 확인하세요", "win", name="*")
         for v in o["public_vms"][:20]:
             add(f"pub:{v['vm']}", "warn", v["vm"], f"공인 IP 를 쓰는 {'Windows' if v['windows'] else 'Linux'} 인데 로그인 기록이 없음", "공격과 로그인을 볼 수 없습니다. 에이전트를 설치하세요", "win")
         for c in getattr(hub.e, "connectors", []):

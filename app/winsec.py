@@ -143,6 +143,8 @@ class WinSec:
         self.pdirty: set[str] = set()
         self.lxc: dict[str, tuple] = {}
         self.expo: dict[str, tuple[float, list]] = {}
+        from .secwatch import SecWatch
+        self.watch = SecWatch(self)
         self.sshpid: OrderedDict = OrderedDict()        # (호스트, pid) → 이미 센 SSH 연결
         self.blocks: OrderedDict = OrderedDict()        # ScriptBlock ID → 자동 생성 여부(나뉘어 오는 뒷부분 처리)
         self.recent: dict[str, tuple] = {}              # 4624 와 LSM 21 이 같은 로그인을 두 번 말함
@@ -217,6 +219,8 @@ class WinSec:
             return
         self.posture[k] = (ev.ts, p)
         self.pdirty.add(k)
+        if old and bool(old[1].get("linux")) == bool(p.get("linux")):
+            self.watch.changed(k, ev.ts, old[1], p)
         if old:
             for sev, msg in L.changes(old[1], p) if bool(old[1].get("linux")) == bool(p.get("linux")) else []:
                 self._add(ev, "posture", "", "", sev, 1002, f"설정 변경: {msg}")
@@ -259,6 +263,8 @@ class WinSec:
                 self.hub.hist.pair(d["ip"], t, "RDP" if "원격" in d["how"] else "SSH" if d.get("ssh") else "", True, 0)
         if old:
             return None
+        if d["ip"]:
+            self.watch.fail(ev, d["ip"], d["user"], ext, c)
         w = h["win"]
         w.extend([(now, ip)] * min(c, 200))
         n = sum(1 for t, i in w if i == ip and t >= now - WINDOW)
@@ -300,7 +306,10 @@ class WinSec:
         nf = f["n"] if f and ev.ts - f["last"] < 86400 else 0
         ok = (ev.host.lower(), ip) in self.trust and nf < 10
         sev = "info" if ok else "critical" if ext and nf >= 3 else "error" if nf >= 10 else "warning" if ext else "info"
-        self._add(ev, "login", d["user"], ip, sev, d["eid"], d["how"] + (f" · 직전 실패 {nf}회" if nf else ""), d["session"] if d.get("ssh") else "")
+        note = self.watch.login(ev, ip, d["user"], ext, (ev.host.lower(), ip) in self.trust, old) if ip else ""
+        if note and not ok and sev in ("info", "warning"):
+            sev = "error"
+        self._add(ev, "login", d["user"], ip, sev, d["eid"], d["how"] + (f" · 직전 실패 {nf}회" if nf else "") + (f" · {note}" if note else ""), d["session"] if d.get("ssh") else "")
         self.lxc.pop(ev.host, None)                       # 새 로그인은 점검 결과에 바로 반영
         if ext and not ok:                                # '내 접속'으로 표시한 주소 뒤의 변경은 경보를 한 단계 올리지 않음
             h["ext_login"] = max(h["ext_login"], ev.ts)
@@ -308,9 +317,9 @@ class WinSec:
             return ev
         if ext:
             self.hub.record(ip, "alert" if nf >= 3 and not ok else "allow", self._os(ev), sig=f"{self._lab(ev)} 로그인 성공({d['how']})", dev=ev.host)
-        if sev in ("critical", "error"):
+        if nf >= 3 and sev in ("critical", "error"):
             self._alert(ev, sev, "account-takeover", f"win-ok|{ev.host}|{ip}|{user}", f"{self._lab(ev)} {ev.host}: 로그인 실패 {nf}회 뒤 성공 — {self._who(ip)} 계정 {d['user']} ({d['how']}). 본인이 아니면 즉시 차단·비밀번호 변경", srcip=ip, user=d["user"])
-        elif ext and not ok and (user, ip) not in h["known"]:
+        elif ext and not ok and not note and (user, ip) not in h["known"]:
             self._alert(ev, "warning", "external-login", f"win-ext|{ev.host}|{ip}|{user}", f"{self._lab(ev)} {ev.host}: 외부에서 로그인 — {self._who(ip)} 계정 {d['user']} ({d['how']}, 이 주소에서 처음)", 86400, srcip=ip, user=d["user"])
         if ext:
             h["known"].add((user, ip))
@@ -386,6 +395,7 @@ class WinSec:
         await self.store.x("UPDATE win_event SET sev='info' WHERE kind='powershell' AND msg LIKE '%$f=Join-Path $PWD ''install-agent.ps1''%'")
         await self.store.x("UPDATE win_event SET sev='info' WHERE kind='service' AND msg LIKE '%Fluent Bit (VCF AIops agent)%fluent-bit.exe%'")
         await self._scrub()
+        await self.watch.load()
         for r in await self.store.q("SELECT host, user, ip, MAX(ts) ts FROM win_event WHERE kind='login' AND ts>? GROUP BY host, user, ip", (time.time() - KEEP_DAYS * 86400,)):
             h = self._host(r["host"])
             if r["ip"] and not self.hub.local(r["ip"]):
@@ -469,11 +479,14 @@ class WinSec:
         await self.store.xm("INSERT INTO win_event(ts,host,kind,user,ip,sev,eid,msg,sid) VALUES(?,?,?,?,?,?,?,?,?)", nw)
         await self.store.xm("INSERT INTO win_fail(hr,host,ip,n,users) VALUES(?,?,?,?,?) ON CONFLICT(hr,host,ip) DO UPDATE SET n=n+excluded.n, users=CASE WHEN length(users)>400 THEN users ELSE users||','||excluded.users END",
                             [(k[0], k[1], k[2], v[0], ",".join(sorted(v[1]))) for k, v in pf.items()])
+        await self.watch.flush()
         pd, self.pdirty = self.pdirty, set()
         await self.store.xm("INSERT INTO win_posture(host,ts,body) VALUES(?,?,?) ON CONFLICT(host) DO UPDATE SET ts=excluded.ts, body=excluded.body",
                             [(k, self.posture[k][0], json.dumps(self.posture[k][1], ensure_ascii=False)) for k in pd if k in self.posture])
 
     async def prune(self, now: float) -> None:
+        self.watch.prune(now)
+        await self.store.x("DELETE FROM win_change WHERE ts<?", (now - 180 * 86400,))
         await self.store.x("DELETE FROM win_posture WHERE ts<?", (now - KEEP_DAYS * 86400,))
         await self.store.x("DELETE FROM win_event WHERE ts<?", (now - KEEP_DAYS * 86400,))
         await self.store.x("DELETE FROM win_fail WHERE hr<?", (int(now // 3600) - KEEP_DAYS * 24,))

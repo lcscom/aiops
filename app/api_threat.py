@@ -26,6 +26,7 @@ import time
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from . import triage as TR
 from .geoip import GeoIP, MMDBError
 from .threatmap import DEFAULTS
 from .connectors.nsxports import breakdown
@@ -57,6 +58,44 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         if host not in {h["host"] for h in (await HUB.win.overview())["hosts"]}:
             raise HTTPException(404, "로그를 받은 적 없는 서버입니다")
         return await HUB.win.detail(host, max(1, min(840, hours)))
+
+    async def _known_host(host: str) -> None:
+        if host not in {h["host"] for h in (await HUB.win.overview())["hosts"]}:
+            raise HTTPException(404, "로그를 받은 적 없는 서버입니다")
+
+    @r.get("/api/security/servers/fleet")
+    async def fleet():
+        """2.75.0 모든 서버 비교표 + 여러 서버를 노리는 주소"""
+        return await HUB.win.watch.fleet()
+
+    @r.get("/api/security/servers/account")
+    async def account(user: str, hours: int = 840):
+        if not user.strip() or len(user) > 120:
+            raise HTTPException(400, "계정 이름이 필요합니다")
+        return await HUB.win.watch.account(user.strip(), max(1, min(840, hours)))
+
+    @r.get("/api/security/servers/changes")
+    async def changes(host: str):
+        await _known_host(host)
+        return {"host": host, "items": await HUB.win.watch.history(host)}
+
+    @r.get("/api/security/servers/triage")
+    async def triage(host: str):
+        """침입 확인용 읽기 전용 명령(보여 주기만 함)"""
+        await _known_host(host)
+        k = next(h["os"] for h in (await HUB.win.overview())["hosts"] if h["host"] == host)
+        return {"host": host, "os": k, "cmd": TR.LINUX if k == "linux" else TR.WINDOWS, "read": TR.READ[k]}
+
+    @r.get("/api/security/servers/report")
+    async def report(request: Request, host: str, hours: int = 168, fmt: str = "html"):
+        await _known_host(host)
+        d, ch = await HUB.win.detail(host, max(1, min(840, hours))), await HUB.win.watch.history(host)
+        name = re.sub(r"[^0-9A-Za-z._-]", "_", host)[:80] + time.strftime("-%Y%m%d")
+        await audit(request, "server.report", host, detail={"hours": hours, "fmt": fmt})
+        if fmt == "csv":
+            return Response(TR.to_csv(d, ch), media_type="text/csv; charset=utf-8", headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="{name}.csv"'})
+        return Response(TR.to_html(d, ch, who(request).get("user", "")), media_type="text/html; charset=utf-8",
+                        headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="{name}.html"', "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
 
     @r.get("/api/security/todo")
     async def sec_todo():

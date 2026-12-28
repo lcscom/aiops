@@ -111,6 +111,16 @@ try:
     d = wait(lambda: (x := g()) and any("SSH 로그인 키 추가: root" in e["msg"] for e in x["events"]) and x, 60) or g()
     ok(any("SSH 로그인 키 추가: root" in e["msg"] for e in d["events"]), "새 SSH 키를 알아챔", str([e["msg"] for e in d["events"]])[:600])
     ok("9.9.9.9" not in str(d["logins"]) and d["posture"]["ssh"] and not any("sudoers" in e["msg"] for e in d["events"]), "일반 사용자가 꾸며 넣은 로그인·점검·sudo 기록을 무시")
+    x = api("GET", f"/api/security/servers/changes?host={host}")["items"]
+    print("  이력", [(c["what"], c["old"][:40], c["new"][:60]) for c in x])
+    ok(any(c["what"] == "SSH 로그인 키 추가" and "root" in c["new"] for c in x), "설정 변경 이력에 키 추가가 남음")
+    u = {h["host"]: h for h in api("GET", "/api/security/servers/account?user=e2e")["hosts"]}
+    ok(u.get(host, {}).get("ok") == 2 and u[host]["admin"] and u[host]["keys"] == 1, "계정 상세", str(u)[:400])
+    c = api("GET", f"/api/security/servers/triage?host={host}")["cmd"]
+    rc, o = sh(c, True, 500)
+    _, o = sh("sudo cat /root/aiops-check-*.txt")
+    print(o[:9000])
+    ok(rc == 0 and o.count("=====") == 15 and "45.155.205.7" in o and "syntax error" not in o and "command not found" not in o and "invalid" not in o.split("7일 안에 바뀐 /etc")[0].lower(), "침입 확인 명령이 오류 없이 모두 실행됨", str(o.count("=====")))
     ip = api("GET", f"/api/security/threats/ip?ip={BADIP}&hours=24")["servers"]
     ok(len(ip) == 1 and ip[0]["fail"] == 7, "주소 상세에 이 서버의 시도가 모임", str(ip)[:300])
     from app import linuxposture as LP

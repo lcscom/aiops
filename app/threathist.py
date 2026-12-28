@@ -234,6 +234,7 @@ class ThreatHistory:
             await self.flush()
             await self.hub.resp.flush()
             await self.hub.win.flush()
+            self.hub.win.watch.tick(now)
             if not self._cc_done:
                 self._cc_done = True
                 await self.fill_cc()

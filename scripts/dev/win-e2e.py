@@ -117,6 +117,19 @@ def agent():
     return host
 
 
+def triage():
+    print("\n== 침입 확인 명령")
+    c = api("GET", f"/api/security/servers/triage?host={HOST}")["cmd"]
+    rc, o = ps(c.replace("; notepad $o", "; Get-Content $o -Encoding UTF8"), 900, False)
+    print(o[:14000])
+    ok(rc == 0 and o.count("===== ") == 13, "13개 항목을 모두 읽음", str(o.count("===== ")))
+    ok("읽지 못함" not in o and "+ CategoryInfo" not in o, "오류 없음")
+    d = api("GET", f"/api/security/servers/fleet")["hosts"][0]
+    ok(d["fw"] is not None and d["auth"] and d["admins"], "비교표에 방화벽·원격 로그인·관리자가 채워짐", str(d))
+    r = urllib.request.urlopen(BASE + f"/api/security/servers/report?host={HOST}", context=CTX, timeout=60).read().decode()
+    ok("서버 보안 보고서" in r and "e2etemp" in r, "보고서")
+
+
 def show():
     rc, o = ps(r"& 'C:\ProgramData\fluent-bit\posture.ps1' -Show")
     from app import winposture as WP
@@ -300,7 +313,7 @@ P = server()
 HOST = ""
 try:
     ok(bool(wait(lambda: urllib.request.urlopen(BASE + "/readyz", context=CTX, timeout=5).status == 200, 120, 2)), "AIOps 서버 시작")
-    for f in (lambda: globals().__setitem__("HOST", agent()), raw_events, firewall, autoblock, rdp):
+    for f in (lambda: globals().__setitem__("HOST", agent()), raw_events, triage, firewall, autoblock, rdp):
         try:
             f()
         except Exception as e:  # noqa: BLE001
