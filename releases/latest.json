@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.73.0",
- "created": "2026-12-28T08:36:44+0900",
- "sha256": "49936ca3d040df65c9331f2840ff8b0187e07a724635f1760e2158da17e2a339",
- "size": 66628247,
+ "version": "2.74.0",
+ "created": "2026-12-28T09:08:06+0900",
+ "sha256": "d040a37866428d0eac26b12951c4f426e1d014e93eabca3ec6beb9c276f0d744",
+ "size": 66644660,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.73.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.74.0.tgz.part00",
    "size": 26214400,
-   "sha256": "2c0149d3231c143e2f1079eebfc89783ef6ae46328ba45092509e2300740c813"
+   "sha256": "cf68c8b7e4d732ad2dd3b39039fd38674345b430d887d4441c900b79dedb8eb8"
   },
   {
-   "name": "vcf-aiops-patch-2.73.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.74.0.tgz.part01",
    "size": 26214400,
-   "sha256": "cef032d4672f5724b1abce144b5de9cae384fde051ec0dede64d6b70f8bffc33"
+   "sha256": "aa2b05eaafcaef2264033ceb76e6a743068ba1b379f29e96b5dce7b45e2f39e5"
   },
   {
-   "name": "vcf-aiops-patch-2.73.0.tgz.part02",
-   "size": 14199447,
-   "sha256": "bfd80caf7bc68cb873d21ed614c42e289ed053c62fc6c1f402ccda627a549179"
+   "name": "vcf-aiops-patch-2.74.0.tgz.part02",
+   "size": 14215860,
+   "sha256": "a7be6cf50cd6fcec4f737ef1c195613b89a15a8d32182f06afd7d0f1da818967"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.74.0",
+   "title": "접속 한 건·주소 한 개 상세, Linux 노출 점검"
+  },
   {
    "version": "2.73.0",
    "title": "Linux(SSH) 로그인·침입, 실제 접속 검증"
@@ -99,10 +103,6 @@
   {
    "version": "2.56.0",
    "title": "위협 이력·공격 IP 상세·표적 VM·급증 경보·차단 목록"
-  },
-  {
-   "version": "2.55.0",
-   "title": "방화벽·IPS 관제 대시보드(세계 지도·Suricata·pfSense/OPNsense·NSX IDS/IPS)"
   }
  ]
 }
