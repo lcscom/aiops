@@ -128,7 +128,7 @@
   }
   async function triage() {
     let r; try { r = await A.api("GET", `/api/security/servers/triage?host=${encodeURIComponent(st.host)}`); } catch (e) { return A.fail("침입 확인 명령", e); }
-    A.modal({title: `침입 확인 — ${st.host}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text">${r.os === "linux" ? "서버의 터미널" : "서버의 <b>관리자 PowerShell</b>"}에 붙여 넣으세요. <b>읽기만 하며</b> 결과를 그 서버의 파일 하나에 저장합니다. 1~5분 걸립니다. 포털은 실행하지 않고 결과도 받지 않습니다.</p>
+    A.modal({title: `침입 확인 — ${st.host}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text">${r.os === "linux" ? "서버의 터미널" : "서버의 <b>관리자 PowerShell</b>"}에 붙여 넣으세요. <b>읽기만 하며</b> 결과를 그 서버의 파일 하나에 저장합니다. 항목마다 진행이 보이며 보통 몇 분 안에 끝납니다. 포털은 실행하지 않고 결과도 받지 않습니다.</p>
       <pre class="tm-cli sd-tri">${esc(r.cmd)}</pre><h5>결과에서 볼 것</h5><ol class="small">${r.read.map(x => `<li>${esc(x)}</li>`).join("")}</ol><p class="tm-geo-warn">하나라도 해당하면 먼저 네트워크를 끊고(vCenter 에서 네트워크 연결 해제) 스냅샷을 남기세요. 지우거나 재부팅하면 흔적이 사라집니다.</p>`});
   }
   async function report(fmt) {

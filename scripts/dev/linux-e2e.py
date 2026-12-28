@@ -120,7 +120,7 @@ try:
     rc, o = sh(c, True, 500)
     _, o = sh("sudo bash -c 'cat /root/aiops-check-*.txt'")
     print(o[:9000])
-    ok(rc == 0 and o.count("=====") == 15 and "45.155.205.7" in o and "syntax error" not in o and "command not found" not in o and "invalid" not in o.split("7일 안에 바뀐 /etc")[0].lower(), "침입 확인 명령이 오류 없이 모두 실행됨", str(o.count("=====")))
+    ok(rc == 0 and o.count("=====") == 16 and "45.155.205.7" in o and "syntax error" not in o and "command not found" not in o and "invalid" not in o.split("7일 안에 바뀐 /etc")[0].lower(), "침입 확인 명령이 오류 없이 모두 실행됨", str(o.count("=====")))
     ip = api("GET", f"/api/security/threats/ip?ip={BADIP}&hours=24")["servers"]
     ok(len(ip) == 1 and ip[0]["fail"] == 7, "주소 상세에 이 서버의 시도가 모임", str(ip)[:300])
     from app import linuxposture as LP

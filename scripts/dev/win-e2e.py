@@ -123,7 +123,7 @@ def triage():
     rc, o = ps(c.replace("; notepad $o", "; Get-Content $o -Encoding UTF8"), 900, False)
     print(o[:14000])
     ok(rc == 0 and o.count("===== ") == 13, "13개 항목을 모두 읽음", str(o.count("===== ")))
-    ok("읽지 못함" not in o and "+ CategoryInfo" not in o, "오류 없음")
+    ok("건너뜀" not in o and "CategoryInfo" not in o and "e2etemp" in o and "AIOps Posture" in o, "오류·건너뜀 없음")
     d = api("GET", f"/api/security/servers/fleet")["hosts"][0]
     ok(d["fw"] is not None and d["auth"] and d["admins"], "비교표에 방화벽·원격 로그인·관리자가 채워짐", str(d))
     r = urllib.request.urlopen(BASE + f"/api/security/servers/report?host={HOST}", context=CTX, timeout=60).read().decode()

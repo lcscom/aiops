@@ -8,9 +8,10 @@ import io
 import time
 from typing import Any
 
-WINDOWS = r"""$o="$env:USERPROFILE\Desktop\aiops-check-$(Get-Date -Format yyyyMMdd-HHmm).txt"; if(-not(Test-Path (Split-Path $o))){$o="$env:TEMP\$(Split-Path $o -Leaf)"}; $since=(Get-Date).AddDays(-7)
-function S($t,[scriptblock]$b){ "`r`n===== $t"; try { (& $b | Out-String -Width 240).Trim() } catch { "읽지 못함: $($_.Exception.Message)" } }
-& {
+WINDOWS = r"""$o="$env:USERPROFILE\Desktop\aiops-check-$(Get-Date -Format yyyyMMdd-HHmm).txt"; if(-not(Test-Path (Split-Path $o))){$o="$env:TEMP\$(Split-Path $o -Leaf)"}; "침입 확인 $env:COMPUTERNAME $(Get-Date)" | Out-File $o -Encoding utf8
+# 항목마다 따로 실행하고 2분이 지나면 건너뜀
+function S($t,[scriptblock]$b){ Write-Host "· $t"; $j=Start-Job -ScriptBlock { param($c) & ([scriptblock]::Create($c)) 2>&1 | Out-String -Width 240 } -ArgumentList "$b"
+  $r=if(Wait-Job $j -Timeout 120){ (Receive-Job $j -EA SilentlyContinue | Out-String).Trim() } else { '시간이 오래 걸려 건너뜀' }; Remove-Job $j -Force -EA 0; "`r`n===== $t`r`n$r" | Out-File $o -Append -Encoding utf8 }
 S '지금 접속한 사람' { quser 2>&1 }
 S '밖과 연결된 통신(프로그램 포함)' { Get-NetTCPConnection -State Established | ? { $_.RemoteAddress -notmatch '^(127\.|::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fe80)' } | % { $p=Get-Process -Id $_.OwningProcess -EA 0; [pscustomobject]@{상대="$($_.RemoteAddress):$($_.RemotePort)"; 내포트=$_.LocalPort; 프로그램=$p.ProcessName; 경로=$p.Path} } | sort 프로그램 | ft -Auto }
 S '사용자 폴더·임시 폴더에서 실행 중인 프로그램' { Get-Process | ? { $_.Path -match '\\(Users|Temp|ProgramData|Public|PerfLogs|Recycle)' } | select ProcessName,Id,StartTime,Path | ft -Auto }
@@ -20,11 +21,13 @@ S 'Windows 폴더 밖에서 도는 서비스' { Get-CimInstance Win32_Service | 
 S 'WMI 로 숨긴 자동 실행' { Get-CimInstance -Namespace root/subscription -ClassName __EventConsumer | ? Name -ne 'SCM Event Log Consumer' | select Name,CommandLineTemplate,ScriptText | fl }
 S '계정과 마지막 로그인' { Get-LocalUser | select Name,Enabled,LastLogon,PasswordLastSet | ft -Auto }
 S '관리자' { net localgroup ((Get-LocalGroup -SID S-1-5-32-544).Name) }
-S '7일 안에 생긴 실행 파일(사용자·임시·ProgramData)' { Get-ChildItem C:\Users,C:\ProgramData,C:\Windows\Temp -Recurse -File -Force -EA 0 -Include *.exe,*.dll,*.ps1,*.bat,*.vbs,*.js | ? { $_.CreationTime -gt $since -and $_.FullName -notlike '*\Users\All Users\*' } | sort CreationTime -Desc | select -First 80 CreationTime,Length,FullName | ft -Auto }
+S '7일 안에 생긴 실행 파일(사용자·임시·ProgramData)' { $since=(Get-Date).AddDays(-7); $end=(Get-Date).AddSeconds(90); $q=New-Object 'Collections.Generic.Stack[string]'; 'C:\ProgramData','C:\Users','C:\Windows\Temp' | % { $q.Push($_) }   # 연결 폴더는 따라가지 않음
+  $f=while($q.Count -and (Get-Date) -lt $end){ try { foreach($x in (New-Object IO.DirectoryInfo $q.Pop()).EnumerateFileSystemInfos()){ if($x.Attributes -band [IO.FileAttributes]::ReparsePoint){continue}; if($x -is [IO.DirectoryInfo]){$q.Push($x.FullName)} elseif($x.Extension -in '.exe','.dll','.ps1','.bat','.vbs','.js' -and $x.CreationTime -gt $since){$x} } } catch {} }
+  $f | sort CreationTime -Desc | select -First 80 CreationTime,Length,FullName | ft -Auto; if($q.Count){'시간이 다 되어 일부만 찾음'} }
 S '백신이 찾은 것' { Get-MpThreatDetection | select InitialDetectionTime,ProcessName,Resources | fl }
 S '백신에서 뺀 위치' { Get-MpPreference | select ExclusionPath,ExclusionProcess,ExclusionExtension | fl }
 S '로그를 지운 기록' { Get-WinEvent -FilterHashtable @{LogName='Security';Id=1102} -MaxEvents 5 -EA 0 | select TimeCreated,Id | ft; Get-WinEvent -FilterHashtable @{LogName='System';Id=104} -MaxEvents 5 -EA 0 | select TimeCreated,Id | ft }
-} 6>&1 | Out-File $o -Encoding utf8; Write-Host "저장: $o"; notepad $o"""
+Write-Host "저장: $o"; notepad $o"""
 
 LINUX = r"""sudo bash <<'AIOPS'
 o="/root/aiops-check-$(date +%Y%m%d-%H%M).txt"; umask 077
@@ -32,6 +35,7 @@ s() { printf '\n===== %s\n' "$1"; shift; timeout 60 bash -c "$*" 2>&1 | head -20
 {
 s '지금 접속한 사람' 'w'
 s '최근 로그인' 'last -Faiw -n 40 2>/dev/null || last -n 40'
+s 'SSH 로그인(화면 없이 명령·파일 전송만 한 것 포함)' '{ journalctl -q --no-pager -o short-iso -t sshd -t sshd-session --since "30 days ago" 2>/dev/null || cat /var/log/auth.log /var/log/secure 2>/dev/null; } | grep Accepted | tail -60'
 s '밖과 연결된 통신(프로그램 포함)' "ss -tnp state established | grep -vE '(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]+:[0-9]+ +users|\[::1\]'"
 s '지워진 파일로 도는 프로그램' "ls -l /proc/[0-9]*/exe 2>/dev/null | grep -i deleted"
 s '임시 폴더에서 도는 프로그램' "ls -l /proc/[0-9]*/exe 2>/dev/null | grep -E '/(tmp|var/tmp|dev/shm|run/user)/'"
