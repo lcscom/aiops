@@ -115,3 +115,12 @@ def test_linux_script_hmac_and_address_filter():
 hmac '{key}' "$1"; for a in 8.8.8.8 2a00:1::5 10.0.0.1 999.1.1.1 1.1.1.0/24 fe80::1 ::1 192.168.1.1 100.64.0.1 '1.1.1.1;x'; do is_public "$a" && echo "$a"; done; true"""
     o = subprocess.run(["bash", "-c", sh, "x", msg], capture_output=True, text=True, timeout=60).stdout.split()
     assert o == [sign(key, msg), "8.8.8.8", "2a00:1::5"]
+
+
+def test_sudo_log_without_process_name_is_not_trusted():
+    from types import SimpleNamespace as N
+
+    from app.linuxsec import genuine
+    g = lambda **a: genuine(N(attrs={"ident": "sudo", **a}))   # noqa: E731
+    assert g() and g(comm="sudo", uid="1000") and g(uid="0")
+    assert not g(comm="logger", uid="1000") and not g(uid="1000")                      # logger 가 이름을 읽히기 전에 끝난 경우

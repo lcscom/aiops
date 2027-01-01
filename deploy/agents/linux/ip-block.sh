@@ -115,7 +115,8 @@ case $CMD in
     read -r KEY || true                                   # 비밀 값은 표준 입력으로 — sudo 기록·프로세스 목록에 남지 않게
     command -v systemctl >/dev/null || die 'systemd 가 필요합니다.'; command -v curl >/dev/null || die 'curl 이 필요합니다.'
     me=$(hostname -f 2>/dev/null || hostname); [ -z "$FOR" ] || [ "${FOR%%.*}" = "${me%%.*}" ] || [ "${FOR%%.*}" = "$(hostname -s)" ] || die "이 명령은 '$FOR' 서버용입니다. 지금 서버는 '$me' 입니다."
-    [[ $SERVER =~ ^https?://[A-Za-z0-9.:_\[\]-]+$ && $ID =~ ^[A-Za-z0-9_-]{16,40}$ && $KEY =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die '포털 화면의 설치 명령을 그대로 붙여 넣으세요.'
+    url='^https?://[][A-Za-z0-9.:_-]+$'
+    [[ $SERVER =~ $url && $ID =~ ^[A-Za-z0-9_-]{16,40}$ && $KEY =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die '포털 화면의 설치 명령을 그대로 붙여 넣으세요.'
     for a in $ALLOW; do [[ $a =~ ^[0-9a-fA-F:.]+$ ]] || die "--allow 는 IP 주소만 됩니다: $a"; done
     pick; [ -n "$FW" ] || die 'nftables 나 iptables 가 필요합니다.'
     install -d -m 700 "$DIR" "$STATE"; install -d -m 755 "$BIN"

@@ -41,7 +41,7 @@ def genuine(ev) -> bool:
     a = ev.attrs
     i = str(a.get("ident") or "")
     if i in BYUSER:
-        return not a.get("comm") or a["comm"] == i
+        return a["comm"] == i if a.get("comm") else a.get("uid", "0") == "0"          # 2.78.0 이름을 읽기 전에 끝난 프로세스(UID 만 있음)는 확인할 수 없으므로 믿지 않음
     return a.get("uid", "0") == "0"
 
 
