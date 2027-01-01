@@ -135,7 +135,8 @@ if ($Install) {
     Remove-Item $ListFile, $LogFile -Force -ErrorAction SilentlyContinue
     $cfg = @{ Server = $Server; Id = $Id; Key = $Key; Allow = $ok }
     [IO.File]::WriteAllText($CfgFile, ($cfg | ConvertTo-Json))
-    Get-Remote $cfg '-' 0 @(Get-OffProfiles) @() | Out-Null          # 연결·서명 확인 — 안 되면 여기서 멈춤
+    try { Get-Remote $cfg '-' 0 @(Get-OffProfiles) @() | Out-Null }          # 연결·서명 확인 — 안 되면 여기서 멈춤
+    catch { if (-not (Get-ScheduledTask $Task -ErrorAction SilentlyContinue)) { Remove-Item $Dir -Recurse -Force -ErrorAction SilentlyContinue }; throw "설치하지 않았습니다 — $($_.Exception.Message)" }
     $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$me`" -Run -Dir `"$Dir`""
     $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $Task -Action $act -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $set -User 'SYSTEM' -RunLevel Highest -Force | Out-Null

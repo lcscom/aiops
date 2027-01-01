@@ -244,9 +244,9 @@ def portalblock():
     ok(r["added"] == [a] and "10.0.0.1" in r["skipped"] and r["agent"] == "none", "설치 전에도 차단 목록에 담김 · 내부 주소 거절", str(r))
     c = api("POST", "/api/agents/winblock", {"host": HOST})["install"]
     rc, o = ps(c.replace(f"-For '{HOST}'", "-For 'other-server'"))
-    ok(rc != 0 and not Path(d).exists(), "다른 서버용 명령은 설치되지 않음", o[-400:])
+    ok("서버용입니다" in o and "설치했습니다" not in o and not Path(d).exists(), "다른 서버용 명령은 설치되지 않음", o[-400:])
     rc, o = ps(re.sub(r"-Key '[^']+'", "-Key 'aiops_blk_" + "x" * 43 + "'", c))
-    ok(rc != 0 and not rules() and not pj("@(Get-ScheduledTask 'AIOps PortalBlock' -EA 0).Count"), "비밀 값이 틀리면 설치를 멈춤", o[-400:])
+    ok("설치했습니다" not in o and "설치하지 않았습니다" in o.replace("\r", "").replace("\n", "") and not Path(d).exists() and not rules() and not pj("@(Get-ScheduledTask 'AIOps PortalBlock' -EA 0).Count"), "비밀 값이 틀리면 설치를 멈춤", o[-400:])
     t0 = time.time()
     rc, o = ps(c, 200, True)
     ok(rc == 0 and "설치했습니다" in o and "동작 중" in o, "설치")

@@ -193,7 +193,7 @@
   async function ban(ips) {
     const d = st.d, host = st.host; let f = null; try { f = await A.api("GET", "/api/security/feed"); } catch (_e) { /* 조회 실패면 FortiGate 선택을 빼고 진행 */ }
     const last = f && f.pulls[0], fg = !f ? "" : f.config.enabled && last ? `FortiGate(${last.ip})가 ${ago(last.ts)} 목록을 읽어 갔습니다` : f.config.enabled && f.has_token ? "아직 FortiGate 가 목록을 읽어 간 적이 없습니다. 차단 뒤 나오는 설정을 FortiGate 에 한 번 넣으세요" : "아직 연결 전입니다. 차단 뒤 나오는 설정을 FortiGate 에 한 번 넣으세요";
-    const v = await A.modal({title: ips.length === 1 ? `${ips[0]} 차단` : `${ips.length}개 주소 차단`, ok: "차단", danger: true, html: `<p class="modal-text"><b>${esc(host)}</b> 의 Windows 방화벽에서 ${ips.length === 1 ? "이 주소" : "이 주소들"}가 들어오는 접속을 모두 막습니다. ${["ok", "off"].includes(d.fwb.agent) ? "10초 안팎으로 적용됩니다." : "이 서버는 처음이라, 다음 화면의 명령을 서버에서 한 번 실행해야 적용됩니다."}</p>`,
+    const v = await A.modal({title: ips.length === 1 ? `${ips[0]} 차단` : `${ips.length}개 주소 차단`, ok: "차단", danger: true, html: `<p class="modal-text"><b>${esc(host)}</b> 의 Windows 방화벽에서 ${ips.length === 1 ? "이 주소에서" : "이 주소들에서"} 들어오는 접속을 모두 막습니다. ${["ok", "off"].includes(d.fwb.agent) ? "10초 안팎으로 적용됩니다." : "이 서버는 처음이라, 다음 화면의 명령을 서버에서 한 번 실행해야 적용됩니다."}</p>`,
       fields: [{id: "days", label: "기간", type: "select", value: "30", options: [["1", "1일"], ["7", "7일"], ["30", "30일"], ["90", "90일"], ["365", "1년"]]}, ...(f ? [{id: "fg", label: "FortiGate 에서도 차단", type: "checkbox", value: !d.direct, hint: fg + (d.direct ? " · 이 서버는 FortiGate 를 거치지 않아 다른 장비만 보호합니다" : "")}] : [])]});
     if (!v) return;
     const body = {host, ips, days: +v.days}; let r;
@@ -282,7 +282,9 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
       const bn = e.target.closest("[data-wban]"); if (bn) return ban([bn.dataset.wban]);
       if (e.target.closest("[data-wbanall]")) return ban(bulkIps(st.d));
       if (e.target.closest("[data-wbanset]")) return banSetup();
-      const ub = e.target.closest("[data-wunban]"); if (ub) { try { await A.api("DELETE", "/api/security/windows/block", {host: st.host, ips: [ub.dataset.wunban]}); A.ok("차단 해제", st.d.fwb.agent === "ok" ? "10초 안팎으로 서버에서 풀립니다" : "서버가 연결되면 풀립니다"); } catch (x) { A.fail("해제 실패", x); } return loadWin(); }
+      const ub = e.target.closest("[data-wunban]"); if (ub) { try { await A.api("DELETE", "/api/security/windows/block", {host: st.host, ips: [ub.dataset.wunban]}); 
+        let fg = ""; try { const g = (await A.api("GET", "/api/security/feed")).blocks.find(x => x.ip === ub.dataset.wunban && (x.note || "").endsWith(`— ${st.host}`)); if (g) { await A.api("DELETE", "/api/security/threats/block", {ips: [g.ip]}); fg = " · FortiGate 목록에서도 뺐습니다"; } } catch (x) { A.fail("FortiGate 목록에서는 빼지 못함", x); }
+        A.ok("차단 해제", (st.d.fwb.agent === "ok" ? "10초 안팎으로 서버에서 풀립니다" : "서버가 연결되면 풀립니다") + fg); } catch (x) { A.fail("해제 실패", x); } return loadWin(); }
       const wu = e.target.closest("[data-wuser]"); if (wu) return account(wu.dataset.wuser);
       const wc = e.target.closest("[data-wact]"); if (wc) return ({triage, changes})[wc.dataset.wact] ? ({triage, changes})[wc.dataset.wact]() : report(wc.dataset.wact);
       const wi = e.target.closest("[data-wip]"); if (wi) return window.AIOPS_GEOMAP.ip(wi.dataset.wip);

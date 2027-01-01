@@ -5727,5 +5727,19 @@ window.AIOPS_I18N_EN = {
 "이 이름을 노린 주소": "Addresses targeting this name",
 "결과에서 볼 것": "What to look for",
 "내부 장비 확인": "Check internal device",
-"점검 전": "Not checked"
+"점검 전": "Not checked",
+"적용 중": "Applying",
+"접속 중이라 미룸": "Deferred (connected now)",
+"방화벽이 꺼져 안 막힘": "Not blocked: firewall off",
+"서버 설정 필요": "Server setup needed",
+"서버 응답 없음": "Server not responding",
+"이 서버에서 차단한 주소": "Blocked on this server",
+"서버 설정 명령": "Server setup command",
+"풀리는 때": "Expires",
+"차단한 사람": "Blocked by",
+"그래도 차단": "Block anyway",
+"본인 주소가 아닌지 확인하세요": "Make sure this is not your own address",
+"FortiGate 에서도 차단": "Also block on FortiGate",
+"켜고 주소 만들기": "Turn on and create URL",
+"차단한 주소 없음": "No blocked addresses"
 };

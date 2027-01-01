@@ -414,13 +414,14 @@ end`)}</pre><p class="small">· 이 뒤로는 포털에서 IP 마다 차단·해
     let r; try { r = await A.api("GET", "/api/security/feed"); } catch (e) { return A.fail("차단 피드", e); }
     const c = r.config;
     A.modal({title: "방화벽 차단 피드", ok: "", cancel: "닫기", wide: true, html: `<div class="tm-ipd tm-feed"><p class="modal-text">방화벽이 아래 주소를 주기적으로 읽어 갑니다. <b>포털은 방화벽에 접속하거나 설정을 바꾸지 않습니다.</b> 실제 차단은 방화벽에서 이 목록을 정책에 연결했을 때만 일어납니다.</p>
+      ${!c.enabled ? `<p class="tm-geo-warn"><b>지금 꺼져 있어 방화벽이 목록을 읽을 수 없습니다.</b> ${r.has_token ? "'켜기'로 바꾸고 저장하세요." : "아래 '켜고 주소 만들기'를 누르면 FortiGate 에 넣을 설정이 나옵니다."}</p>` : ""}
       <div class="tm-form">
         <label><span>피드</span><select data-f="enabled"><option value="0">끄기</option><option value="1" ${c.enabled ? "selected" : ""}>켜기</option></select></label>
         <label><span>내보낼 IP</span><select data-f="mode"><option value="approved">승인한 IP 만(권장)</option><option value="auto" ${c.mode === "auto" ? "selected" : ""}>승인 + 기준 넘으면 자동</option></select></label>
         <label><span>자동 기준: 최근 시간</span><input type="number" min="1" max="168" data-f="hours" value="${c.hours}"></label>
         <label><span>자동 기준: 최소 건수</span><input type="number" min="10" data-f="min" value="${c.min}"></label>
         <label class="wide"><span>가져갈 수 있는 주소(방화벽 관리 IP·대역)</span><input data-f="allow_from" value="${esc(c.allow_from.join(", "))}"></label></div>
-      <p><button class="btn-sm solid" data-fa="save">저장</button> <button class="btn-sm" data-fa="token">${r.has_token ? "주소 새로 만들기" : "피드 주소 만들기"}</button> <span class="small">지금 ${n(r.count)}개 내보냄</span></p>
+      <p><button class="btn-sm solid" data-fa="save">저장</button> <button class="btn-sm" data-fa="token">${r.has_token ? "주소 새로 만들기" : "켜고 주소 만들기"}</button> <span class="small">지금 ${n(r.count)}개 내보냄</span></p>
       ${shown ? `<p class="tm-url"><code>${esc(location.origin + shown)}</code><small>이 주소는 지금만 보입니다. 방화벽에 바로 넣으세요. FortiGate: Security Fabric › External Connectors › IP Address · pfSense/OPNsense: Firewall › Aliases › URL Table (IPs)</small></p>${fgCli(location.origin + shown)}` : r.has_token ? '<p class="small muted">주소는 만들 때 한 번만 보입니다. 잊었으면 새로 만드세요(이전 주소는 즉시 무효).</p>' : ""}
       <h5>가져간 방화벽 <small class="muted">서버 재시작 뒤</small></h5>${r.pulls.map(p => `<div class="small"><code>${esc(p.ip)}</code> ${ago(p.ts)} · ${n(p.n)}개 · ${n(p.count)}회</div>`).join("") || '<p class="small muted">아직 없음</p>'}
       <h5>승인한 IP ${r.blocks.length}</h5><div class="tm-blist"><table class="tm-t"><tbody>${r.blocks.slice(0, 300).map(b => `<tr><td><code>${esc(b.ip)}</code>${b.own ? ` <small>${esc(b.own)}</small>` : ""}</td><td>${esc(b.cc ? cname(b.cc) : "?")}</td><td class="small">${b.expires ? tm(b.expires) + " 까지" : "기한 없음"}</td><td class="small wrap">${esc(b.by || "")} ${esc(b.note || "")}</td><td>${b.held ? `<span class="bad small">내보내지 않음: ${esc(b.held)}</span>` : ""}</td><td><button class="btn-sm" data-unb="${esc(b.ip)}">해제</button></td></tr>`).join("") || "<tr><td>없음 — '차단 목록' 화면에서 고르세요</td></tr>"}</tbody></table></div></div>`,
@@ -429,7 +430,7 @@ end`)}</pre><p class="small">· 이 뒤로는 포털에서 IP 마다 차단·해
         const again = p => { m.querySelector("[data-x]").click(); setTimeout(() => feedModal(p), 50); };
         try {
           if (u) { await A.api("DELETE", "/api/security/threats/block", {ips: [u.dataset.unb]}); return again(shown); }
-          if (a.dataset.fa === "token") { const t = await A.api("POST", "/api/security/feed/token"); return again(t.path); }
+          if (a.dataset.fa === "token") { const t = await A.api("POST", "/api/security/feed/token"); if (!r.has_token && !c.enabled) await A.api("PUT", "/api/security/feed", {enabled: true}); return again(t.path); }
           const b = {}; $$("[data-f]", m).forEach(i => { b[i.dataset.f] = i.dataset.f === "enabled" ? i.value === "1" : i.type === "number" ? +i.value : i.value; });
           await A.api("PUT", "/api/security/feed", b); A.ok("저장됨", "차단 피드"); again(shown);
         } catch (err) { A.fail("차단 피드", err); }
