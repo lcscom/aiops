@@ -638,7 +638,7 @@ end`)}</pre><p class="small">· 이 뒤로는 포털에서 IP 마다 차단·해
 
   function showTab(k) {
     $$("#drawer-sec [data-sectab]").forEach(x => x.classList.toggle("on", x.dataset.sectab === k));
-    $("#sec-dash").hidden = k !== "dash"; $("#sec-body").hidden = k !== "fg"; $("#sec-win").hidden = k !== "win"; $("#sec-dev").hidden = k !== "dev";
+    $("#sec-dash").hidden = k !== "dash"; $("#sec-body").hidden = k !== "fg"; $("#sec-win").hidden = k !== "win"; $("#sec-dev").hidden = k !== "dev"; $("#sec-vpn").hidden = k !== "vpn";
     st.sectab = k;
     if (k === "dash") load(); else if (k !== "fg") loadWorld().then(() => window.AIOPS_SECDETAIL[k]());
   }
@@ -650,7 +650,7 @@ end`)}</pre><p class="small">· 이 뒤로는 포털에서 IP 마다 차단·해
     $("#nav-sec").addEventListener("click", () => {
       showTab(st.sectab || "dash");
       clearInterval(st.timer);
-      st.timer = setInterval(() => { if ($("#drawer-sec").hidden) clearInterval(st.timer); else if (!$("#sec-dash").hidden) load(); else if (["win", "dev"].includes(st.sectab) && !document.querySelector(".modal")) window.AIOPS_SECDETAIL[st.sectab](); }, 15000);
+      st.timer = setInterval(() => { if ($("#drawer-sec").hidden) clearInterval(st.timer); else if (!$("#sec-dash").hidden) load(); else if (["win", "dev", "vpn"].includes(st.sectab) && !document.querySelector(".modal")) window.AIOPS_SECDETAIL[st.sectab](); }, 15000);
     });
     window.AIOPS_SECDASH = {load, state: st};
     window.AIOPS_GEOMAP = {loadWorld, svg: mapSvg, wire: wireMap, ip: ipDetail, feed: () => feedModal()};      // 2.68.0 Windows 화면도 같은 지도

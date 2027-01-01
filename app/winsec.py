@@ -487,6 +487,7 @@ class WinSec:
     async def prune(self, now: float) -> None:
         self.watch.prune(now)
         await self.hub.fwb.prune(now)
+        await self.hub.vpn.prune(now)
         await self.store.x("DELETE FROM win_change WHERE ts<?", (now - 180 * 86400,))
         await self.store.x("DELETE FROM win_posture WHERE ts<?", (now - KEEP_DAYS * 86400,))
         await self.store.x("DELETE FROM win_event WHERE ts<?", (now - KEEP_DAYS * 86400,))

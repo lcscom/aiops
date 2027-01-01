@@ -174,6 +174,8 @@ class ThreatHub:
         from .winsec import WinSec
         self.win = WinSec(self)
         self._win_loaded = False
+        from .fgvpn import FgVpn
+        self.vpn = FgVpn(self)                             # 2.77.0 FortiGate VPN 접속
         self.fwb = WinBlock(self)                          # 2.76.0 포털의 차단을 Windows 서버가 가져감
         self.todo = SecTodo(self)                            # 2.71.0 지금 할 일
         self.resp = ThreatResponse(self, feed)               # 2.58.0 침해 의심·승인 차단·방화벽 피드

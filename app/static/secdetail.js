@@ -268,6 +268,27 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
     $$(".tm-scroll", box).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
   }
 
+  // 2.77.0 FortiGate VPN — 누가 어떤 계정으로 어디서, 마지막 접속은 언제
+  async function loadVpn() {
+    const box = $("#sec-vpn"); let d;
+    try { d = await A.api("GET", "/api/security/fortigate/vpn", undefined, {background: true}); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    const tops = $$(".tm-scroll", box).map(x => x.scrollTop), q = (st.vq || "").toLowerCase(), hit = r => !q || [r.user, r.ip, r.vip, r.own, r.grp, cname(r.cc)].some(v => String(v || "").toLowerCase().includes(q));
+    const multi = d.devs.length > 1, noapi = d.devs.filter(x => x.ok === false), S = Date.now() / 1000, from = r => `<td>${addr(r)}</td>`, many = d.now.filter((r, _i, a) => a.some(o => o.user.toLowerCase() === r.user.toLowerCase() && o.ip !== r.ip));
+    const rec = d.recent.filter(hit), us = d.users.filter(hit), foc = document.activeElement && document.activeElement.matches("[data-vq]");
+    box.innerHTML = `${!d.devs.length && !d.users.length ? card("VPN 접속", '<div class="tm-empty tall">연결된 FortiGate 가 없습니다<small>수집·연동에서 FortiGate 를 추가하면 VPN 접속자가 나옵니다</small></div>') : `
+      <div class="sd-tiles">${tile("지금 접속 중", `${n(d.now.length)}명`)}${tile("최근 30일에 쓴 계정", n(d.users.filter(u => S - u.last < 30 * 86400).length), "", `전체 ${n(d.users.length)}`)}${tile("로그인 실패(7일)", n(d.fails.reduce((a, f) => a + f.n, 0)), d.fails.length ? "bad" : "", `주소 ${n(d.fails.length)}${d.fails.length === 100 ? "곳 이상" : "곳"}`)}</div>
+      ${noapi.length ? `<p class="tm-geo-warn"><b>FortiGate 에서 지금 접속 목록을 읽지 못했습니다</b> — ${noapi.map(x => `${esc(x.name)}: ${esc(x.why || "")}`).join(", ")}. 아래는 VPN 로그로만 판단한 것이라 이미 끊긴 접속이 남아 있을 수 있습니다.</p>` : ""}
+      ${many.length ? `<p class="tm-geo-warn"><b>같은 계정이 여러 주소에서 동시에 접속 중입니다</b> — ${[...new Set(many.map(r => r.user))].map(esc).join(", ")}. 계정을 함께 쓰거나 비밀번호가 새어 나갔을 수 있습니다.</p>` : ""}
+      ${card(`지금 접속 중 <small>${n(d.now.length)}</small>`, table(["계정", "접속한 곳", "받은 내부 IP", "방식", "접속한 때", "전송량", "2단계 인증", ...(multi ? ["장비"] : [])], d.now.map(r => `<tr><td><b>${esc(r.user)}</b>${r.grp ? `<small class="tm-pt">${esc(r.grp)}</small>` : ""}</td>${from(r)}<td>${r.vip ? `<code>${esc(r.vip)}</code>` : "-"}</td><td class="small">${esc(r.kind)}</td><td>${tm(r.start)}<small class="tm-pt">${dur(S - r.start)}째</small></td><td class="small">${r.bytes ? bytes(r.bytes) : "-"}</td><td>${r.mfa == null ? '<span class="muted">모름</span>' : r.mfa ? "켜짐" : '<span class="warn">꺼짐</span>'}</td>${multi ? `<td class="small">${esc(r.dev)}</td>` : ""}</tr>`), "지금 VPN 에 접속한 사람 없음"))}
+      <p class="sd-acts"><input type="search" data-vq placeholder="계정·주소·나라로 찾기" value="${esc(st.vq || "")}" aria-label="계정·주소·나라로 찾기"></p>
+      ${card(`계정별 마지막 접속 <small>${n(us.length)}</small>`, table(["계정", "마지막 접속", "끊긴 때", "마지막에 접속한 곳", "접속 횟수", "쓴 주소", "실패(7일)", ...(multi ? ["장비"] : [])], us.map(u => `<tr><td><b>${esc(u.user)}</b>${u.grp ? `<small class="tm-pt">${esc(u.grp)}</small>` : ""}</td><td>${tm(u.last)}<small class="tm-pt">${ago(u.last)}</small></td><td class="small">${u.now ? '<b class="sd-auto">접속 중</b>' : u.end > 0 ? tm(u.end) : '<span class="muted">기록 없음</span>'}</td>${from(u)}<td>${n(u.n)}</td><td class="small">${n(u.ips)}곳${u.ccs.length > 1 ? `<small class="tm-pt">${u.ccs.map(cname).map(esc).join(", ")}</small>` : ""}</td><td>${u.fail ? `<span class="${u.fail >= 10 ? "bad" : ""}">${n(u.fail)}</span>` : "0"}</td>${multi ? `<td class="small">${esc(u.dev)}</td>` : ""}</tr>`), q ? "찾는 계정 없음" : "VPN 접속 기록 없음"))}
+      ${card(`지난 접속 <small>${n(rec.length)}</small>`, table(["접속한 때", "끊긴 때", "머문 시간", "계정", "접속한 곳", "내부 IP", "방식", "전송량"], rec.map(r => `<tr><td>${tm(r.start)}</td><td class="small">${r.end > 0 ? tm(r.end) : '<span class="muted">기록 없음</span>'}</td><td class="small">${r.end > 0 ? dur(r.end - r.start) : "-"}</td><td><b>${esc(r.user)}</b></td>${from(r)}<td>${r.vip ? `<code>${esc(r.vip)}</code>` : "-"}</td><td class="small">${esc(r.kind)}</td><td class="small">${r.bytes ? bytes(r.bytes) : "-"}</td></tr>`), "기록 없음"))}
+      ${card("VPN 로그인 실패 <small>최근 7일 · 주소별</small>", table(["주소", "실패", "시도한 계정", "마지막", "결과"], d.fails.map(f => `<tr class="${f.ok && f.n >= 10 ? "sd-hot" : ""}">${from(f)}<td><b>${n(f.n)}</b></td><td class="small wrap">${f.users.map(esc).join(", ") || "-"}</td><td class="small">${tm(f.last)}</td><td>${f.ok ? "성공한 적 있음" : "실패만"}</td></tr>`), "실패 없음"))}
+      <p class="small muted">지금 접속은 FortiGate 를 읽을 때마다, 이력은 VPN 로그로 쌓으며 ${d.days}일 보관합니다. 로그가 없던 기간의 접속은 나오지 않습니다. 읽기 전용이며 접속을 끊지 않습니다.</p>`}`;
+    $$(".tm-scroll", box).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
+    if (foc) { const i = $("[data-vq]", box); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     const w = $("#sec-win"), v = $("#sec-dev"); if (!w) return;
     w.addEventListener("click", async e => {
@@ -296,6 +317,9 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
       else if (b) { try { const r = await A.api("POST", "/api/security/threats/block", {ips: [b.dataset.wblk], days: 30, note: `서버 로그인 공격 — ${st.host === "*" ? "여러 서버" : st.host}`}); const sk = Object.values(r.skipped)[0]; sk ? A.fail("승인하지 않음", new Error(sk)) : A.ok("차단 승인", "방화벽 피드를 연결했다면 방화벽이 다음에 읽을 때 적용됩니다"); loadWin(); } catch (x) { A.fail("승인 실패", x); } }
     });
     v.addEventListener("change", e => { if (e.target.matches("[data-devsel]")) { st.dev = e.target.value; loadDev(); } });
-    window.AIOPS_SECDETAIL = {win: loadWin, dev: loadDev, pick: (k, v) => { if (k === "win") { st.host = v; st.map.cc = ""; } else st.dev = v; }};
+    const p = $("#sec-vpn"); let vt;
+    p.addEventListener("click", e => { const i = e.target.closest("[data-wip]"); if (i) window.AIOPS_GEOMAP.ip(i.dataset.wip); });
+    p.addEventListener("input", e => { if (e.target.matches("[data-vq]")) { st.vq = e.target.value; clearTimeout(vt); vt = setTimeout(loadVpn, 350); } });
+    window.AIOPS_SECDETAIL = {win: loadWin, dev: loadDev, vpn: loadVpn, pick: (k, v) => { if (k === "win") { st.host = v; st.map.cc = ""; } else st.dev = v; }};
   });
 })();

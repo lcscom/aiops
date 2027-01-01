@@ -5743,5 +5743,22 @@ window.AIOPS_I18N_EN = {
 "켜고 주소 만들기": "Turn on and create URL",
 "차단한 주소 없음": "No blocked addresses",
 "계속": "Permanent",
-"FortiGate 연결": "Connect FortiGate"
+"FortiGate 연결": "Connect FortiGate",
+"VPN 접속": "VPN access",
+"지금 접속 중": "Connected now",
+"계정별 마지막 접속": "Last connection by account",
+"마지막 접속": "Last connection",
+"끊긴 때": "Disconnected",
+"접속한 곳": "Connected from",
+"마지막에 접속한 곳": "Last connected from",
+"받은 내부 IP": "Assigned internal IP",
+"접속한 때": "Connected at",
+"지난 접속": "Past connections",
+"접속 횟수": "Connections",
+"쓴 주소": "Addresses used",
+"실패(7일)": "Failures (7 d)",
+"로그인 실패(7일)": "Login failures (7 d)",
+"최근 30일에 쓴 계정": "Accounts used in 30 days",
+"지금 VPN 에 접속한 사람 없음": "No one is connected to the VPN",
+"계정·주소·나라로 찾기": "Search by account, address or country"
 };

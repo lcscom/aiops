@@ -132,6 +132,11 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         await audit(request, "windows.trust", host, detail={"ip": ip, "on": on})
         return {"ok": True}
 
+    @r.get("/api/security/fortigate/vpn")
+    async def forti_vpn():
+        """2.77.0 FortiGate VPN — 지금 접속한 사람 · 계정별 마지막 접속 · 지난 접속 · 로그인 실패"""
+        return await HUB.vpn.view()
+
     @r.get("/api/security/fortigate/device")
     async def forti_device(name: str = ""):
         """2.61.0 FortiGate 장비 전체 요약(설정·상태·점검)"""

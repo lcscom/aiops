@@ -10,6 +10,8 @@ EXT=["45.77.10.4","185.220.101.5","77.88.1.9","103.21.4.4","91.92.3.3","41.217.2
 D=[log(i,logid="0000000013",type="traffic",subtype="forward",level="notice",srcip=EXT[i%8],srcport=40000+i,dstip="10.10.135.21",dstport=[22,445,3389,8080][i%4],proto=6,action="deny",policyid=0,srccountry=CN[i%8]) for i in range(60)]
 I=[log(1,logid="0419016384",type="utm",subtype="ips",level="alert",severity="high",srcip=EXT[1],dstip="10.10.135.22",dstport=443,action="dropped",attack="Apache.Log4j.Error.Log.Remote.Code.Execution",attackid=51006,srccountry=CN[1]),
    log(2,logid="0419016384",type="utm",subtype="ips",level="alert",severity="medium",srcip=EXT[2],dstip="10.10.135.22",dstport=80,action="detected",attack="HTTP.URI.SQL.Injection",attackid=15621,srccountry=CN[2])]
+V=[log(60*i,logid="010103994%d"%(7 if i%2 else 8),type="event",subtype="vpn",level="information",action="tunnel-up" if i%2 else "tunnel-down",tunneltype="ssl-tunnel",tunnelid=7000+i//2,remip=["211.36.1.5","59.10.1.2"][i%4//2],tunnelip="10.212.134.200",user=["kim","park"][i%4//2],group="vpn-users",duration=1200,sentbyte=5000000,rcvdbyte=900000,reason="") for i in range(2,40)]
+V+=[log(3*i,logid="0101039426",type="event",subtype="vpn",level="alert",action="ssl-login-fail",remip="185.220.101.5",user=["admin","vpn","test"][i%3],reason="sslvpn_login_unknown_user") for i in range(20)]
 def fg(p,q):
     t=time.time()-T0+100; ok=lambda r:{"http_method":"GET","results":r,"vdom":"root","status":"success","serial":"FGT61F","version":"v7.4.8","build":2795}
     its=lambda n,a,ip,rx,tx,link=True:{"id":n,"name":n,"alias":a,"mac":"0","ip":ip,"mask":24,"link":link,"speed":1000.0,"duplex":1,"tx_packets":1,"rx_packets":1,"tx_bytes":int(tx*t),"rx_bytes":int(rx*t),"tx_errors":0,"rx_errors":0}
@@ -23,8 +25,8 @@ def fg(p,q):
      "/cmdb/firewall/policy":[{"policyid":1,"name":"internal-to-wan","action":"accept","status":"enable","srcintf":[{"name":"internal"}],"dstintf":[{"name":"wan1"}],"logtraffic":"utm","utm-status":"enable","ips-sensor":"default","av-profile":"default"},{"policyid":2,"name":"vip-web","action":"accept","status":"enable","srcintf":[{"name":"wan1"}],"dstintf":[{"name":"internal"}],"logtraffic":"disable","utm-status":"disable","ips-sensor":""}],
      "/cmdb/log/setting":{"fwpolicy-implicit-log":"disable","local-in-deny-unicast":"disable"},"/cmdb/log.syslogd/setting":{"status":"enable","server":"10.0.0.5"},"/cmdb/log.syslogd/filter":{"severity":"warning"},
      "/monitor/license/status":{"ips":{"type":"downloaded_fds_object","status":"licensed","version":"29.00981","last_update":1798300000,"expires":1830000000},"antivirus":{"status":"licensed","version":"92.1","last_update":1798300000}},
-     "/monitor/user/banned":[{"ip_address":"45.77.10.4","source":"ips","expires":1798390000}],"/monitor/vpn/ssl":[{"user_name":"a"}],
-     "/monitor/vpn/ipsec":[{"name":"to-dr","rgwy":"198.51.100.2","proxyid":[{"status":"up"}],"incoming_bytes":14298240,"outgoing_bytes":9},{"name":"to-old","rgwy":"198.51.100.9","proxyid":[{"status":"down"}],"incoming_bytes":0,"outgoing_bytes":0}],
+     "/monitor/user/banned":[{"ip_address":"45.77.10.4","source":"ips","expires":1798390000}],"/monitor/vpn/ssl":[{"index":0,"user_name":"kim","remote_host":"211.36.1.5","last_login_timestamp":int(T0-3600),"user_group":"vpn-users","two_factor_auth":False,"subsessions":[{"index":0,"mode":"Tunnel","type":"tunnel","aip":"10.212.134.200","in_bytes":52000000,"out_bytes":410000000}]}],
+     "/monitor/vpn/ipsec":[{"name":"to-dr","rgwy":"198.51.100.2","proxyid":[{"status":"up"}],"incoming_bytes":14298240,"outgoing_bytes":9},{"name":"to-old","rgwy":"198.51.100.9","proxyid":[{"status":"down"}],"incoming_bytes":0,"outgoing_bytes":0},{"name":"dial_0","parent":"dial","type":"dialup","rgwy":"45.77.10.4","username":"lee","creation_time":900,"incoming_bytes":1000000,"outgoing_bytes":2000000,"proxyid":[{"status":"up","proxy_dst":[{"subnet":"10.10.99.3/255.255.255.255"}]}]}],
      "/monitor/web-ui/state":{"utc_last_reboot":int((time.time()-41*86400)*1000),"admin_using_default_password":False,"model":"FGT61F"},
      "/cmdb/system/interface":[{"name":"wan1","role":"wan","type":"physical","allowaccess":"ping https ssh"},{"name":"internal","role":"lan","type":"hard-switch","allowaccess":"ping https"}],
      "/cmdb/firewall/vip":[{"name":"win-rdp","extip":"203.0.113.20","extport":"3389","mappedip":[{"range":"10.10.135.40"}],"mappedport":"3389","portforward":"enable","protocol":"tcp","status":"enable"}],
@@ -34,7 +36,11 @@ def fg(p,q):
      "/monitor/log/current-disk-usage":{"used_bytes":7e9,"total_bytes":3e10},"/monitor/network/arp":[{"ip":"10.10.0.50"}]*37,
      "/monitor/firewall/session":{"summary":{"session_count":1820,"setup_rate":23},"details":[{"proto":"udp" if i%8<3 else "tcp","saddr":f"10.10.135.{20+i%12}","sport":50000+i,"daddr":DST[i%8],"dport":[7844,7844,53,443][i%8] if i%8<4 else 443,"country":DC[i%8],"sentbyte":1000*i,"rcvdbyte":9000*i,"policyid":1} for i in range(200)]}}
     if p.startswith("/log/disk/"):
-        k=p[10:]; return ok({"traffic/forward":D,"ips":I}.get(k,[]))
+        k=p[10:]
+        if k=="event/vpn":
+            up=(q.get("filter") or [""])[0]
+            return ok([v for v in V if not up or v["action"]==up[8:]])
+        return ok({"traffic/forward":D,"ips":I}.get(k,[]))
     if p=="/monitor/virtual-wan/health-check": return 403
     return ok(m[p]) if p in m else 404
 VMS=[("kr-dash",21),("kr-api",22),("jarvis-01",23),("trans-01",24),("daily-01",25)]; VPC=[("shop-web",31),("shop-db",32)]

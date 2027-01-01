@@ -20,6 +20,7 @@ import time
 from collections import Counter, OrderedDict, deque
 from typing import Any
 
+from ..fgvpn import parse_ipsec, parse_ssl
 from ..fortigate import from_fields
 from ..models import LogEvent
 from .base import Connector
@@ -337,7 +338,7 @@ class FortiGateConnector(Connector):
                 ("sysflt", "syslog 필터", "/api/v2/cmdb/log.syslogd/filter", 600, "Log & Report", {}),
                 ("license", "라이선스·시그니처", "/api/v2/monitor/license/status", 1800, "System", {}),
                 ("banned", "격리된 IP", "/api/v2/monitor/user/banned", 60, "User & Device", {}),
-                ("ipsec", "IPsec 터널", "/api/v2/monitor/vpn/ipsec", 60, "VPN", {}),
+                ("ipsec", "IPsec 터널", "/api/v2/monitor/vpn/ipsec", 20, "VPN", {}),
                 ("state", "가동 시간", "/api/v2/monitor/web-ui/state", 600, "System", {}),
                 ("ifcfg", "인터페이스 설정", "/api/v2/cmdb/system/interface", 600, "Network", {"format": "name|role|type|allowaccess|status|vlanid|description"}),
                 ("vip", "공인 IP 연결(VIP)", "/api/v2/cmdb/firewall/vip", 600, "Firewall", {"format": "name|extip|extport|mappedip|mappedport|portforward|protocol|status|type"}),
@@ -377,10 +378,20 @@ class FortiGateConnector(Connector):
             elif key == "banned" and isinstance(r, list):
                 w["banned"] = [{"ip": x.get("ip_address"), "source": x.get("source") or x.get("cause") or "", "expires": x.get("expires")} for x in r if isinstance(x, dict)][:100]
             elif key == "ipsec" and isinstance(r, list):
+                self._ipsec = r
                 w["ipsec"] = [{"name": t.get("name"), "gw": t.get("rgwy"), "up": sum(1 for p in t.get("proxyid") or [] if isinstance(p, dict) and p.get("status") == "up"), "n": len(t.get("proxyid") or []),
                                "in": _f(t.get("incoming_bytes")), "out": _f(t.get("outgoing_bytes"))} for t in r if isinstance(t, dict)][:100]
             elif key == "sdwan" and isinstance(r, dict):
                 w["sdwan"] = [{"check": c, "iface": i, **{k: v.get(k) for k in ("status", "latency", "jitter", "packet_loss")}} for c, m in r.items() if isinstance(m, dict) for i, v in m.items() if isinstance(v, dict)][:40]
+        ssl, why = getattr(self, "_ssl", (None, "아직 읽지 않음"))           # 2.77.0 지금 VPN 에 붙어 있는 사용자
+        ips = getattr(self, "_ipsec", None) if (self.items.get("ipsec") or {}).get("ok") else None
+        t = time.time()
+        w["vpn_now"] = {"ok": ssl is not None or ips is not None, "why": why if ssl is None else "", "ts": t, "kinds": [k for k, v in (("SSL", ssl), ("IPs", ips)) if v is not None], "rows": parse_ssl(ssl, t) + parse_ipsec(ips, t)}
+        for act in ("tunnel-up", "tunnel-down"):                              # 장비에 남은 지난 접속(마지막 접속 일시) — 하루 한 번
+            for ld in [self._log_dev] if self._log_dev else ["disk", "memory"]:
+                h = await self._item(f"hist:vpn:{act}:{ld}", "지난 VPN 접속", f"/api/v2/log/{ld}/event/vpn", 86400, "Log & Report", rows=500, filter=f"action=={act}")
+                if isinstance(h, list):
+                    self.vpn_hist = (getattr(self, "vpn_hist", None) or []) + [{str(k): str(v) for k, v in d.items() if v is not None and not isinstance(v, (dict, list))} for d in h if isinstance(d, dict) and str(d.get("action")) == act]
         r = await self._item("policy", "정책 적중", "/api/v2/monitor/firewall/policy", 30, "Firewall")
         self._policies(r, None)
         # 세션 — 7.6 부터 firewall/sessions. 되는 쪽을 기억
@@ -533,10 +544,11 @@ class FortiGateConnector(Connector):
         except Exception as e:  # noqa: BLE001
             st["resource_error"] = f"{type(e).__name__}: {e}"[:160]
         try:
-            v = (await self._get("/api/v2/monitor/vpn/ssl")).get("results")
+            v = self._merge(await self._get("/api/v2/monitor/vpn/ssl"))
             st["sslvpn_sessions"] = len(v) if isinstance(v, list) else None
-        except Exception:  # noqa: BLE001
-            pass
+            self._ssl = (v if isinstance(v, list) else [], "")
+        except Exception as e:  # noqa: BLE001
+            self._ssl = (None, "권한 없음 — API 관리자 프로필에 VPN 읽기 필요" if "403" in str(e) else "이 FortiOS 에 SSL-VPN 목록이 없음" if "404" in str(e) else f"{type(e).__name__}"[:80])
         try:
             ha = (await self._get("/api/v2/monitor/system/ha-checksums")).get("results")
             if isinstance(ha, list) and ha:

@@ -39,7 +39,7 @@ KEEP = ("logid", "type", "subtype", "level", "vd", "action", "status", "srcip", 
         "policyid", "policyname", "user", "ui", "reason", "logdesc", "attack", "attackid", "severity", "crlevel", "ref",
         "srccountry", "dstcountry", "srcintf", "dstintf", "remip", "tunneltype", "tunnelip", "cfgpath", "cfgobj", "cfgattr",
         "devid", "devname", "sentbyte", "rcvdbyte", "app", "appcat", "url", "hostname", "virus", "profile", "method", "group",
-        "sessionid", "count", "ha_role", "vpntunnel", "xauthuser", "dir", "eventtype", "msg")
+        "sessionid", "count", "ha_role", "vpntunnel", "xauthuser", "eapuser", "assignip", "duration", "dir", "eventtype", "msg")
 FAIL_ACTIONS = {"login", "ssl-login-fail", "auth-logon", "authentication", "logon", "auth", "ssh-login", "admin-login"}
 FAIL_STATUS = {"failed", "failure", "fail", "negate", "denied", "reject"}
 OK_ACTIONS = {"login", "auth-logon", "authentication", "logon", "tunnel-up", "ssl-login"}
@@ -211,6 +211,8 @@ class FortiProcessor:
         status = (a.get("fg_status") or "").lower()
         lid = a.get("fg_logid", "")
         fail = lid in FAIL_IDS or act == "ssl-login-fail" or (act in FAIL_ACTIONS and status in FAIL_STATUS)
+        if st == "vpn" and getattr(self.e, "threats", None) is not None:       # 2.77.0 VPN 접속 현황
+            self.e.threats.vpn.feed(a, dev, ev.ts, fail)
         if a.get("fg_old"):                           # 지난 로그인 실패를 '지금' 몰린 것으로 세지 않음
             return None
         if fail:
