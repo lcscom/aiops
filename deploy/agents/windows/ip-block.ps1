@@ -48,13 +48,17 @@ function Get-Sig([string]$key, [string]$text) {
     ([BitConverter]::ToString($h.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)))).Replace('-', '').ToLower()
 }
 function Read-List([string]$body) {          # 'IP 만료시각 강제여부' 줄 → 목록. 형식이 어긋나면 그 줄만 버림
-    foreach ($l in $body.Split("`n")) { if ($l -match '^([0-9a-fA-F:.]{3,45}) (\d{9,11}) ([01])$') { $i = Get-PublicIp $Matches[1]; if ($i) { [pscustomobject]@{ ip = $i; until = [double]$Matches[2]; force = $Matches[3] -eq '1' } } } }
+    foreach ($l in $body.Split("`n")) { if ($l -match '^([0-9a-fA-F:.]{3,45})(/24)? (\d{9,11}) ([01])$') { $net = "$($Matches[2])"; $u = [double]$Matches[3]; $f = $Matches[4] -eq '1'; $i = Get-PublicIp $Matches[1]; if ($i -and (-not $net -or $i -match '^\d+\.\d+\.\d+\.0$')) { [pscustomobject]@{ ip = "$i$net"; until = $u; force = $f } } } }
+}
+function Test-Cover([string]$block, [string[]]$ips) {      # 막을 것이 그 주소들 중 하나이거나 그 주소가 든 대역인가
+    if ($block -notlike '*/24') { return $block -in $ips }
+    $p = $block -replace '0/24$', ''; @($ips | Where-Object { $_ -and $_.StartsWith($p) }).Count -gt 0
 }
 function Get-Plan($list, [double]$now, [string[]]$self, [string[]]$live, [string[]]$allow) {   # 순수 판정 → 막을 것 / 미룬 것
     $on = @(); $skip = @()
     foreach ($x in $list) {
         if ($x.until -le $now) { continue }
-        if ($x.ip -in $self -or $x.ip -in $allow -or ($x.ip -in $live -and -not $x.force)) { $skip += $x.ip } else { $on += $x.ip }
+        if ((Test-Cover $x.ip $self) -or (Test-Cover $x.ip $allow) -or ((Test-Cover $x.ip $live) -and -not $x.force)) { $skip += $x.ip } else { $on += $x.ip }
     }
     @{ on = @($on | Sort-Object -Unique); skip = @($skip | Sort-Object -Unique) }
 }
@@ -79,7 +83,7 @@ function Get-OffProfiles {
 }
 function Get-Remote($cfg, [string]$rev, [int]$count, [string[]]$off, [string[]]$skip, [switch]$Wait) {       # 서명이 맞는 본문만 돌려줌. 실패는 예외
     $n = [guid]::NewGuid().ToString('N'); $o = $off -join ','; $k = @($skip | Select-Object -First 30) -join ','
-    $u = "$($cfg.Server)/feed/winblock/$($cfg.Id)?n=$n&r=$rev&c=$count&o=$o&k=$([uri]::EscapeDataString($k))&s=$(Get-Sig $cfg.Key "$n|$rev|$count|$o|$k")$(if ($Wait) { '&w=1' })"
+    $u = "$($cfg.Server)/feed/winblock/$($cfg.Id)?n=$n&r=$rev&c=$count&o=$o&k=$([uri]::EscapeDataString($k))&v=2&s=$(Get-Sig $cfg.Key "$n|$rev|$count|$o|$k|2")$(if ($Wait) { '&w=1' })"
     $err = & "$env:SystemRoot\System32\curl.exe" -fsSk --noproxy '*' --max-time 40 --max-filesize 2000000 $u -o $BodyFile 2>&1
     if ($LASTEXITCODE) { throw "포털에서 목록을 받지 못함: $err" }
     $t = [IO.File]::ReadAllText($BodyFile); $i = $t.IndexOf("`n"); $body = $t.Substring($i + 1)

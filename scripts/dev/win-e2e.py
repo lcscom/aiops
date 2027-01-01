@@ -266,6 +266,11 @@ def portalblock():
     ps("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False")
     ok(bool(wait(lambda: st()["agent"] == "off" and st()["items"][0]["st"] == "off", 40)), "방화벽이 꺼지면 '안 막힘'으로 표시", str(st()))
     ps("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True")
+    net, near = "88.214.25.0/24", "88.214.25.121"
+    api("POST", "/api/security/windows/block", {"host": HOST, "ips": [near, net]})
+    ok(bool(wait(lambda: any(x.startswith("88.214.25.0/") for x in rules()), 40)) and bool(wait(lambda: {x["ip"]: x["st"] for x in st()["items"]}.get(net) == "on", 30)), "대역(/24) 차단", str(rules()))
+    api("DELETE", "/api/security/windows/block", {"host": HOST, "ips": [near, net]})
+    ok(bool(wait(lambda: rules() == {b}, 40)), "대역 해제", str(rules()))
     many = [f"45.{i // 250 + 10}.{i % 250 + 1}.9" for i in range(1100)]
     api("POST", "/api/security/windows/block", {"host": HOST, "ips": many, "days": 1})
     ok(bool(wait(lambda: len(rules()) == 1101 and "Any" not in rules(), 60)), "1,100개 한꺼번에", str(len(rules())))

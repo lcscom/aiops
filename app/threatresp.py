@@ -22,6 +22,7 @@ from typing import Any
 from .geoip import internal
 from .models import LogEvent
 from .threathist import in_nets, valid_ip
+from .winblock import VPN, covers, members
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS threat_host(peer TEXT PRIMARY KEY, in_ts REAL, in_ip TEXT, in_sig TEXT, in_sid INTEGER, closed REAL DEFAULT 0);
@@ -186,28 +187,41 @@ class ThreatResponse:
         return {r["ip"] for r in await self.store.q("SELECT ip FROM threat_trust")} | set(self.hub.hist.p_trust)
 
     def _why(self, ip: str, trust: set[str]) -> str:
+        if "/" in ip:                                            # 2.79.0 /24 대역 — 안의 주소 하나라도 걸리면 막지 않음
+            try:
+                return next((w for x in members(ip)[1] if (w := self._why(x, trust))), "")
+            except ValueError:
+                return "invalid"
         return "invalid" if not valid_ip(ip) else "internal" if self.hub.local(ip) else "allow" if in_nets(ip, self.hub.allow_nets) else "portal" if ip in trust else "shared" if self.hub.owner.shared(ip) else ""
 
     async def block(self, ips: list[str], days: int, note: str, by: str) -> dict[str, Any]:
         trust, now, ok, skipped = await self._trust(), time.time(), [], {}
+        vpn = {r["ip"] for r in await self.store.q("SELECT DISTINCT ip FROM fg_vpn")} if any("/" in str(x) for x in ips) else set()
         for raw in dict.fromkeys(str(x).strip() for x in ips[:2000]):
+            if "/" in raw and any(covers({raw}, x) for x in vpn):
+                skipped[raw] = "VPN 접속에 성공한 주소가 있는 대역"
+                continue
             why = self._why(raw, trust)
             if why:
                 skipped[raw] = SKIP[why]
             else:
-                ok.append(str(ipaddress.ip_address(raw)))
+                ok.append(members(raw)[0])
         exp = now + days * 86400 if days else 0
         await self.store.xm("INSERT INTO threat_block(ip,added,expires,by,note) VALUES(?,?,?,?,?) ON CONFLICT(ip) DO UPDATE SET added=excluded.added, expires=excluded.expires, "
                             "by=excluded.by, note=excluded.note", [(ip, now, exp, by[:80], note[:200]) for ip in ok])
         self._cache = (0.0, "", 0)
+        await self.hub.fwb._log("FortiGate 목록", "block", ok, by[:80], note)
         return {"added": ok, "skipped": skipped}
 
-    async def unblock(self, ips: list[str]) -> int:
-        n = 0
+    async def unblock(self, ips: list[str], by: str = "") -> int:
+        n, now, gone = 0, time.time(), []
         for ip in ips[:2000]:
             if await self.store.q1("SELECT ip FROM threat_block WHERE ip=?", (ip,)):
                 await self.store.x("DELETE FROM threat_block WHERE ip=?", (ip,))
+                await self.store.x("INSERT INTO win_block_free(host,ip,ts) VALUES(?,?,?) ON CONFLICT(host,ip) DO UPDATE SET ts=excluded.ts", (VPN, ip, now))      # 지난 기록으로 바로 다시 막지 않게
+                gone.append(ip)
                 n += 1
+        await self.hub.fwb._log("FortiGate 목록", "free", gone, by, "")
         self._cache = (0.0, "", 0)
         return n
 
@@ -215,7 +229,7 @@ class ThreatResponse:
         now = time.time()
         rows = await self.store.q("SELECT b.* FROM threat_block b WHERE expires=0 OR expires>? ORDER BY added DESC LIMIT 2000", (now,))
         trust = await self._trust()
-        return [{**r, "cc": self.hub.geo.country(r["ip"]), "own": self.hub.owner.label(r["ip"]), "held": SKIP.get(self._why(r["ip"], trust), "")} for r in rows]
+        return [{**r, "cc": self.hub.geo.country(r["ip"].split("/")[0]), "own": self.hub.owner.label(r["ip"].split("/")[0]), "held": SKIP.get(self._why(r["ip"], trust), "")} for r in rows]
 
     # ---------------------------------------------------------------- 피드
     def new_token(self) -> str:

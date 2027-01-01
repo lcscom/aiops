@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from .models import LogEvent
+from .winblock import VPN, net24
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fg_vpn(id INTEGER PRIMARY KEY AUTOINCREMENT, dev TEXT, user TEXT, ip TEXT, vip TEXT DEFAULT '', kind TEXT DEFAULT '', grp TEXT DEFAULT '', start REAL, end REAL DEFAULT 0,
@@ -329,7 +330,7 @@ class FgVpn:
         await self._servers(show)
         blk = {r["ip"] for r in await self.store.q("SELECT ip FROM threat_block WHERE expires=0 OR expires>?", (now,))}
         for x in by.values():
-            x["blocked"] = x["ip"] in blk
+            x["blocked"] = 2 if net24(x["ip"]) in blk else int(x["ip"] in blk)
         devs = [{"name": c.status.get("hostname") or c.name, **{k: (c.fw.get("vpn_now") or {}).get(k) for k in ("ok", "why", "ts")}, "wan": c.fw.get("wan") or ""} for c in self._conns()]
         return {"devs": devs, "now": [r for r in rows if r["open"]], "recent": [r for r in rows if not r["open"]][:300], "users": [{**u, "ips": len(u["ips"]), "ccs": sorted(u["ccs"])[:8]} for u in sorted(users.values(), key=lambda u: (-u["now"], -u["last"]))][:500],
-                "fails": sorted(by.values(), key=lambda x: -x["n"])[:100], "days": KEEP_DAYS, "ts": now}
+                "fails": sorted(by.values(), key=lambda x: -x["n"])[:100], "days": KEEP_DAYS, "ts": now, "auto": (await self.hub.fwb._rules()).get(VPN, 0), "feed": {"on": bool(self.hub.resp.feed["enabled"]), "pulled": max((p["ts"] for p in self.hub.resp.pulls.values()), default=0)}}

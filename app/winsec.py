@@ -21,6 +21,7 @@ from . import linuxsec as LX
 from . import winposture as WP
 from .agents import TOKEN_RX
 from .models import LogEvent
+from .winblock import covers
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS win_event(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, host TEXT, kind TEXT, user TEXT, ip TEXT, sev TEXT, eid INTEGER, msg TEXT);
@@ -463,7 +464,7 @@ class WinSec:
             x["ips"] += 1
             x["ok"] += int(ip in okip and not mine)
             x["mine"] += int(mine)
-            x["list"].append({"ip": ip, "n": r.get("n") or 0, "last": max(r.get("last") or 0, okip.get(ip) or 0), "ok": okip.get(ip), "mine": mine, "blocked": ip in blk,
+            x["list"].append({"ip": ip, "n": r.get("n") or 0, "last": max(r.get("last") or 0, okip.get(ip) or 0), "ok": okip.get(ip), "mine": mine, "blocked": covers(blk, ip),
                               "users": [u for u in dict.fromkeys((r.get("users") or "").split(",")) if u][:6]})
         for x in cc.values():
             for q in x["list"]:
@@ -631,7 +632,7 @@ class WinSec:
         for r in atk:
             r["users"] = [u for u in dict.fromkeys((r["users"] or "").split(",")) if u]
             us.update({u: r["n"] for u in r["users"][:20]})
-            r.update(tag(r["ip"]), ok=okip.get(r["ip"]), blocked=r["ip"] in blk, auto=isauto(r["ip"]), mine=(host.lower(), r["ip"]) in self.trust, _all=r["users"], users=r["users"][:12], nusers=len(r["users"]))
+            r.update(tag(r["ip"]), ok=okip.get(r["ip"]), blocked=covers(blk, r["ip"]), auto=isauto(r["ip"]), mine=(host.lower(), r["ip"]) in self.trust, _all=r["users"], users=r["users"][:12], nusers=len(r["users"]))
         exposed = await self._exposed(host, atk)
         for r in atk:
             r.pop("_all")

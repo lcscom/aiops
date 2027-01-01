@@ -258,7 +258,7 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
     @r.delete("/api/security/threats/block")
     async def unblock(request: Request):
         ips = _ips(await _json(request))
-        n = await HUB.resp.unblock(ips)
+        n = await HUB.resp.unblock(ips, who(request).get("user", ""))
         await audit(request, "threat.unblock", f"{n}개", detail={"ips": ips[:100]})
         return {"removed": n}
 
@@ -318,14 +318,36 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         """{host, ips, days 0=계속(기본)~365, force} — 로그인에 성공했거나 접속 중인 주소는 confirm 으로 돌려주고 force 일 때만"""
         b = await _json(request)
         host = str(b.get("host") or "")
-        await _known_host(host)
+        if host != "*":
+            await _known_host(host)
         try:
             days = max(0, min(365, int(b.get("days", 0))))
         except (TypeError, ValueError):
             raise HTTPException(400, "기간(일)은 숫자여야 합니다") from None
-        res = await HUB.fwb.add(host, _ips(b), days, str(b.get("note") or ""), who(request).get("user", ""), b.get("force") is True, client_ip(request))
+        if host == "*":                                          # 2.79.0 연결된 모든 서버
+            res = await HUB.fwb.add_all(_ips(b), days, str(b.get("note") or ""), who(request).get("user", ""), client_ip(request))
+        else:
+            res = await HUB.fwb.add(host, _ips(b), days, str(b.get("note") or ""), who(request).get("user", ""), b.get("force") is True, client_ip(request))
         await audit(request, "server.block", host, detail={"ips": res["added"][:100], "days": days, "force": b.get("force") is True})
         return res
+
+    @r.get("/api/security/servers/blocks")
+    async def blocks_board():
+        """2.79.0 모든 서버의 차단 상태와 이력"""
+        return await HUB.fwb.board()
+
+    @r.post("/api/security/servers/blocks")
+    async def blocks_config(request: Request):
+        """{share: 모든 서버에 함께 차단, vpn: VPN 로그인 실패 n회 이상 자동 차단(0=끔)}"""
+        b = await _json(request)
+        share, vpn = b.get("share"), b.get("vpn")
+        if share is not None and not isinstance(share, bool) or vpn is not None and (isinstance(vpn, bool) or not isinstance(vpn, int) or vpn != 0 and not 5 <= vpn <= 1000):
+            raise HTTPException(400, "share: true/false, vpn: 0(끔) 또는 5~1000")
+        await HUB.win.flush()
+        await HUB.vpn.tick(time.time())
+        await HUB.fwb.config(share, vpn, who(request).get("user", ""))
+        await audit(request, "server.block_config", "모든 서버", detail={"share": share, "vpn": vpn})
+        return {"share": share, "vpn": vpn}
 
     @r.post("/api/security/windows/block/auto")
     async def winblock_auto(request: Request):
@@ -349,7 +371,7 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         b = await _json(request)
         host = str(b.get("host") or "")
         await _known_host(host)
-        gone = await HUB.fwb.remove(host, _ips(b))
+        gone = await HUB.fwb.remove(host, _ips(b), who(request).get("user", ""))
         await audit(request, "server.unblock", host, detail={"ips": gone[:100]})
         return {"removed": gone, **await HUB.fwb.state(host)}
 

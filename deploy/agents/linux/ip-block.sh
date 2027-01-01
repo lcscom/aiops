@@ -31,6 +31,9 @@ is_public() {                                             # 막을 수 있는 �
   fi
   [[ $a =~ ^[23][0-9a-fA-F]{0,3}:[0-9a-fA-F:]{1,40}$ ]]
 }
+cover() {                                                # cover <막을 것> "<주소…>" — 그 주소이거나 그 대역 안인가
+  case $1 in */24) case " $2" in *" ${1%0/24}"[0-9]*) return 0;; esac; return 1;; *) has "$1" "$2";; esac
+}
 has() { case " $2 " in *" $1 "*) return 0;; esac; return 1; }
 
 apply() {                                                 # apply "<v4…>" "<v6…>" — 한 번에 바꿈(빈 목록이면 테이블을 없앰)
@@ -39,7 +42,7 @@ apply() {                                                 # apply "<v4…>" "<v6
     if [ -z "$v4$v6" ]; then nft list table inet aiops_block >/dev/null 2>&1 && nft delete table inet aiops_block; return 0; fi
     j4=$(tr ' ' ',' <<<"$v4"); j6=$(tr ' ' ',' <<<"$v6")
     { say "table inet aiops_block"; say "delete table inet aiops_block"; say "table inet aiops_block {"
-      say " set addr4 { type ipv4_addr; ${j4:+elements = { $j4 \};} }"; say " set addr6 { type ipv6_addr; ${j6:+elements = { $j6 \};} }"
+      say " set addr4 { type ipv4_addr; flags interval; ${j4:+elements = { $j4 \};} }"; say " set addr6 { type ipv6_addr; ${j6:+elements = { $j6 \};} }"
       say " chain in { type filter hook input priority -150; policy accept; ip saddr @addr4 drop; ip6 saddr @addr6 drop; }"; say "}"; } | sed 's/\\}/}/g' | nft -f -
   else
     local t f l
@@ -58,7 +61,7 @@ pick() { if command -v nft >/dev/null && nft list tables >/dev/null 2>&1; then F
 fetch() {                                                 # fetch <rev> <개수> <미룬 주소> [기다림] → BODY. 서명이 맞을 때만 0
   local n q t head sig
   n=$(tr -d - </proc/sys/kernel/random/uuid)
-  q="n=$n&r=$1&c=$2&o=&k=$3&s=$(hmac "$KEY" "$n|$1|$2||$3")${4:+&w=1}"
+  q="n=$n&r=$1&c=$2&o=&k=$3&v=2&s=$(hmac "$KEY" "$n|$1|$2||$3|2")${4:+&w=1}"
   t=${SERVER#*://}; t=${t%:*}; t=${t#[}; t=${t%]}
   ERR=$(curl -fsSk --noproxy "$t" --max-time 40 --max-filesize 2000000 "$SERVER/feed/winblock/$ID?$q" -o "$STATE/download.tmp" 2>&1) || { ERR="포털에서 목록을 받지 못함: $ERR"; return 1; }
   t=$(cat "$STATE/download.tmp"; printf x); t=${t%x}; head=${t%%$'\n'*}; BODY=${t#*$'\n'}
@@ -69,6 +72,7 @@ load() { [ -r "$DIR/config" ] || die '설치되어 있지 않습니다.'; . "$DI
 
 run() {
   load
+  local -A net
   local body= rev=- done_= first=1 cnt=0 skip= bad= quick now self live v4 v6 ip until force r sig fresh a
   [ -r "$STATE/list" ] && body=$(cat "$STATE/list")
   say "시작($FW)"
@@ -79,11 +83,17 @@ run() {
       BODY=${BODY%$'\n'}; if [ "$BODY" != "$body" ]; then body=$BODY; printf '%s' "$body" >"$STATE/list.tmp" && mv "$STATE/list.tmp" "$STATE/list"; fi
     elif [ "$ERR" != "$bad" ]; then bad=$ERR; say "$bad — 마지막 목록을 계속 씀"; fi
     now=$(date +%s); self=" $(ip -o addr show 2>/dev/null | awk '{split($4,a,"/"); printf "%s ", a[1]}')"; live=" $(who 2>/dev/null | grep -oE '\([0-9a-fA-F:.]+\)' | tr -d '()' | tr '\n' ' ')"
-    v4=; v6=; skip=; cnt=0
+    v4=; v6=; skip=; cnt=0; net=()
+    while read -r ip until force; do                       # 대역 먼저 — 그 안의 주소는 따로 넣지 않게(겹치면 nft 가 거절)
+      [[ $ip == *.0/24 && $until =~ ^[0-9]{9,11}$ && $force =~ ^[01]$ ]] && is_public "${ip%/24}" && ((until > now)) || continue
+      if cover "$ip" "$self" || cover "$ip" "$ALLOW" || { [ "$force" = 0 ] && cover "$ip" "$live"; }; then skip+="${skip:+ }$ip"; continue; fi
+      net[${ip%0/24}]=1; cnt=$((cnt + 1)); v4+="${v4:+ }$ip"
+    done <<<"$body"
     while read -r ip until force; do
       [[ $until =~ ^[0-9]{9,11}$ && $force =~ ^[01]$ ]] && is_public "$ip" && ((until > now)) || continue
       if has "$ip" "$self" || has "$ip" "$ALLOW" || { [ "$force" = 0 ] && has "$ip" "$live"; }; then skip+="${skip:+ }$ip"; continue; fi
-      cnt=$((cnt + 1)); if [[ $ip == *:* ]]; then v6+="${v6:+ }$ip"; else v4+="${v4:+ }$ip"; fi
+      cnt=$((cnt + 1)); [[ $ip != *:* && -n ${net[${ip%.*}.]:-} ]] && continue
+      if [[ $ip == *:* ]]; then v6+="${v6:+ }$ip"; else v4+="${v4:+ }$ip"; fi
     done <<<"$body"
     sig="$v4|$v6"; fresh=
     if [ -n "$first" ] || [ "$sig" != "$done_" ] || { [ "$cnt" -gt 0 ] && ! present; }; then
@@ -98,7 +108,7 @@ run() {
 
 status() {
   load
-  say "상태: $(systemctl is-active $UNIT 2>/dev/null) · $FW · 막고 있는 주소 $(if [ "$FW" = nft ]; then nft list table inet aiops_block 2>/dev/null | tr ',{}' '\n\n\n' | grep -cE '^[[:space:]]*([0-9]+\.){3}[0-9]+[[:space:]]*$|^[[:space:]]*[23][0-9a-f]*:[0-9a-f:]+[[:space:]]*$'; else iptables -w -S AIOPS-BLOCK 2>/dev/null | grep -c DROP; fi)개"
+  say "상태: $(systemctl is-active $UNIT 2>/dev/null) · $FW · 막고 있는 주소 $(if [ "$FW" = nft ]; then nft list table inet aiops_block 2>/dev/null | tr ',{}' '\n\n\n' | grep -cE '^[[:space:]]*([0-9]+\.){3}[0-9]+(/24)?[[:space:]]*$|^[[:space:]]*[23][0-9a-f]*:[0-9a-f:]+[[:space:]]*$'; else iptables -w -S AIOPS-BLOCK 2>/dev/null | grep -c DROP; fi)개"
   journalctl -u $UNIT -n 6 --no-pager -o cat 2>/dev/null
 }
 

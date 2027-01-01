@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from .models import LogEvent
+from .winblock import covers
 
 LAT_HOSTS, LAT_SEC = 3, 3600
 SPRAY_USERS, SPRAY_SEC = 8, 6 * 3600
@@ -153,6 +154,9 @@ class SecWatch:
             out.append(x)
         out.sort(key=lambda x: (-(x["crit24"] or 0), -x["bad"], -x["warn"], -(x["fail24"] or 0), x["host"]))
         rows = await self.store.q("SELECT ip, COUNT(DISTINCT host) hosts, SUM(n) n, MAX(hr)*3600 last, GROUP_CONCAT(DISTINCT host) hl FROM win_fail WHERE hr>=? GROUP BY ip HAVING COUNT(DISTINCT host)>=2 ORDER BY hosts DESC, n DESC LIMIT 60", (int(time.time() // 3600) - 167,))
+        srv: dict[str, set] = {}
+        for r in await self.store.q("SELECT host, ip FROM win_block WHERE expires>?", (time.time(),)):
+            srv.setdefault(r["host"], set()).add(r["ip"])
         blk = {r["ip"] for r in await self.store.q("SELECT ip FROM threat_block WHERE expires=0 OR expires>?", (time.time(),))}
         ok = {r["ip"] for r in await self.store.q("SELECT DISTINCT ip FROM win_event WHERE kind='login' AND ts>?", (time.time() - 7 * 86400,))}
         many = []
@@ -161,7 +165,7 @@ class SecWatch:
                 continue
             ext = not self.hub.local(r["ip"])
             many.append({"ip": r["ip"], "hosts": r["hosts"], "list": sorted(r["hl"].split(","))[:12], "n": r["n"], "last": r["last"], "ext": ext, "cc": self.hub.geo.country(r["ip"]), "own": self.hub.owner.label(r["ip"]) if ext else "",
-                         "name": "" if ext else (self.hub.hist.vm_index().get(r["ip"]) or {}).get("vm", ""), "blocked": r["ip"] in blk, "ok": r["ip"] in ok})
+                         "name": "" if ext else (self.hub.hist.vm_index().get(r["ip"]) or {}).get("vm", ""), "blocked": covers(blk, r["ip"]), "srv": sum(covers(v, r["ip"]) for v in srv.values()), "ok": r["ip"] in ok})
         return {"hosts": out, "many": many, "now": time.time()}
 
     async def account(self, user: str, hours: int = 840) -> dict[str, Any]:
