@@ -47,6 +47,7 @@ CDXML = re.compile(r"^\s*#requires -version 3\.0\s+try \{ Microsoft\.PowerShell\
 PSBAD = re.compile(r"FromBase64String|-enc(odedcommand)?\s|DownloadString|DownloadFile|DownloadData|Invoke-Expression|\biex\b|AmsiUtils|amsiInitFailed|mimikatz|Invoke-Shellcode|VirtualAlloc|WriteProcessMemory|"
                    r"Add-MpPreference|Set-MpPreference|sekurlsa|lsass|Net\.Sockets\.TCPClient|New-LocalUser|Add-LocalGroupMember|vssadmin|Invoke-Mimi|Reflection\.Assembly", re.I)
 PSHARD = re.compile(re.sub(r"Add-MpPreference\|Set-MpPreference\|", "", PSBAD.pattern), re.I)      # 자동 생성 모듈 안에서는 Defender 명령의 '정의'가 정상
+PSDEF = re.compile(r"\bfunction\s+(?:Add|Set)-MpPreference\s*\{|-Function\s+'(?:Add|Set)-MpPreference'\s+-Alias\s+'\*'", re.I)      # 2.80.1 정의·내보내기 문장 자체. 실제로 쓰는 문장이 하나라도 남으면 그대로 경보
 MANIFEST = re.compile(r"^\s*@\{\s*GUID\s*=", re.I)
 USERSVC = re.compile(r"_[0-9a-f]{4,8}$", re.I)                                                     # 로그인할 때마다 Windows 가 만드는 사용자별 서비스
 LOOK = str.maketrans({"I": "l", "1": "l", "|": "l", "O": "o", "0": "o"})          # 화면 글자를 잘못 읽은 이름(l ↔ I, o ↔ 0)
@@ -353,6 +354,8 @@ class WinSec:
             seen = self.blocks.get(b)
             if d["sev"] == "error" and not d["hard"] and (seen == "auto" or "__cmdletization_" in ev.message):
                 d.update(sev="warning", why="", auto=True)          # Defender 모듈 정의의 뒷부분
+            elif d["sev"] == "error" and not d["hard"] and d["part"] != "1" and not PSBAD.search(PSDEF.sub("", ev.message)):
+                d.update(sev="warning", why="")                      # 앞 조각을 못 받아 모듈인지 모르는 뒷조각 — 블록을 믿는 것으로 표시하지는 않음
             bad = d["sev"] == "error"
             if seen is None:
                 self.blocks[b] = "auto" if d.get("auto") else "bad" if bad else "shown"

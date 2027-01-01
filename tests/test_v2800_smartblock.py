@@ -6,6 +6,19 @@ from test_v2550_threatmap import _hub
 from test_v2610_windows import _fail, _ok
 
 run = asyncio.run
+
+
+def test_defender_module_tail_is_not_alarm(tmp_path):
+    """Windows Server 2022 실로그 — Defender 모듈 정의의 뒷조각만 온 경우"""
+    from test_v2660_winverdict import _detail, _ps
+    _, h = _hub(tmp_path)
+    t = "throw } } # .EXTERNALHELP MSFT_MpPreference.cdxml-Help.xml } Microsoft.PowerShell.Core\\Export-ModuleMember -Function 'Add-MpPreference' -Alias '*' function Remove-MpPreference {"
+    h.win.handle(_ps(t, "k1", 6, 9))
+    assert not [p for p in _detail(h)["ps"] if p["sev"] == "error"]
+    h.win.handle(_ps(t + " Add-MpPreference -ExclusionPath C:\\", "k1", 7, 9))                  # 같은 블록 안이라도 실제로 쓰면 경보
+    h.win.handle(_ps("function Add-MpPreference { } ; Set-MpPreference -DisableRealtimeMonitoring 1", "k2", 2, 2))
+    assert sum(p["sev"] == "error" for p in _detail(h)["ps"]) == 2
+
 CC = {"88.214.25.": "HK", "211.36.1.": "KR", "45.155.205.": "RU"}
 
 
