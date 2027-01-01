@@ -3,6 +3,7 @@
   응답에 실을 수 있는 것은 'IP 만료 강제' 줄뿐이다."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -16,6 +17,8 @@ CREATE TABLE IF NOT EXISTS win_block(host TEXT, ip TEXT, added REAL, expires REA
 CREATE TABLE IF NOT EXISTS win_block_agent(host TEXT PRIMARY KEY, id TEXT UNIQUE, key TEXT, created REAL, by TEXT, last REAL DEFAULT 0, rev TEXT DEFAULT '', n INTEGER DEFAULT 0, off TEXT DEFAULT '', skip TEXT DEFAULT '', peer TEXT DEFAULT '');
 """
 MAX = 3000
+FOREVER = 9999999999          # 기한 없음(2286년) — 직접 해제할 때까지
+HOLD = 20                     # 바뀐 것이 없으면 이만큼 붙잡고 기다리다 바뀌는 즉시 답함
 DEAD = 120            # 이만큼 소식이 없으면 멈춘 것으로 봄
 
 
@@ -27,7 +30,12 @@ class WinBlock:
     def __init__(self, hub):
         self.hub, self.store = hub, hub.win.store
         self.store.schema(SCHEMA)
+        self.bell: dict[str, asyncio.Event] = {}         # host → 목록이 바뀌면 울림
         self.seen: dict[str, tuple] = {}                 # host → (마지막, rev, n, off, skip, peer) — DB 는 바뀌거나 1분마다만
+
+    def _ring(self, host: str) -> None:
+        if e := self.bell.pop(host.lower(), None):
+            e.set()
 
     async def enroll(self, host: str, by: str) -> tuple[str, str]:
         """새 비밀 값(다시 만들면 이전 설치는 더 못 씀)"""
@@ -63,7 +71,9 @@ class WinBlock:
             else:
                 add.append(ip)
         await self.store.xm("INSERT INTO win_block(host,ip,added,expires,by,note,force) VALUES(?,?,?,?,?,?,?) ON CONFLICT(host,ip) DO UPDATE SET added=excluded.added, expires=excluded.expires, by=excluded.by, note=excluded.note, force=excluded.force",
-                            [(h, ip, now, now + days * 86400, by, note[:200], int(force)) for ip in add])
+                            [(h, ip, now, now + days * 86400 if days else FOREVER, by, note[:200], int(force)) for ip in add])
+        if add:
+            self._ring(host)
         return {"added": add, "skipped": skip, "confirm": conf, **await self.state(host)}
 
     async def remove(self, host: str, ips: list[str]) -> list[str]:
@@ -72,6 +82,8 @@ class WinBlock:
             if await self.store.q1("SELECT ip FROM win_block WHERE host=? AND ip=?", (host.lower(), ip)):
                 await self.store.x("DELETE FROM win_block WHERE host=? AND ip=?", (host.lower(), ip))
                 out.append(ip)
+        if out:
+            self._ring(host)
         return out
 
     async def _body(self, host: str) -> tuple[str, list[dict]]:
@@ -91,7 +103,14 @@ class WinBlock:
         if not old or old[1:] != v or now - old[0] > 60:
             self.seen[g["host"]] = (now, *v)
             await self.store.x("UPDATE win_block_agent SET last=?, rev=?, n=?, off=?, skip=?, peer=? WHERE id=?", (now, *v, i))
+        bell = self.bell.setdefault(g["host"], asyncio.Event())         # 목록을 읽기 전에 걸어 두어 그 사이의 변경을 놓치지 않음
         body, _ = await self._body(g["host"])
+        if q.get("w") == "1" and body[4:16] == rev:
+            try:
+                await asyncio.wait_for(bell.wait(), HOLD)
+                body, _ = await self._body(g["host"])
+            except asyncio.TimeoutError:
+                pass
         return f"AIOPSBLOCK1 {sign(g['key'], n + chr(10) + body)}\n{body}"
 
     async def state(self, host: str) -> dict[str, Any]:

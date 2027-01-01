@@ -63,6 +63,30 @@ def test_guards(tmp_path):
     assert run(h.fwb.state("other"))["items"] == []                                    # 서버마다 따로
 
 
+def test_permanent_by_default_and_pushed_at_once(tmp_path):
+    _, h = _hub(tmp_path)
+
+    async def go():
+        i, key = await h.fwb.enroll("web01", "me")
+        q = lambda rev: {"n": N, "r": rev, "c": "0", "o": "", "k": "", "w": "1", "s": sign(key, f"{N}|{rev}|0||")}   # noqa: E731
+        rev = _rev(await h.fwb.pull(i, q("-"), "1"))                                  # 처음은 바로 답함
+        t0 = time.time()
+        p = asyncio.create_task(h.fwb.pull(i, q(rev), "1"))
+        await asyncio.sleep(0.3)
+        assert not p.done()
+        await h.fwb.add("web01", [A], 0, "", "me", False)
+        t = await asyncio.wait_for(p, 2)
+        assert A + " 9999999999 0" in t and time.time() - t0 < 2
+        p = asyncio.create_task(h.fwb.pull(i, q(_rev(t)), "1"))
+        await asyncio.sleep(0.2)
+        await h.fwb.remove("web01", [A])
+        assert A not in await asyncio.wait_for(p, 2)
+        await h.fwb.add("web01", [A], 0, "", "me", False)
+        await h.fwb.prune(time.time() + 10 * 365 * 86400)
+        assert (await h.fwb.state("web01"))["items"][0]["expires"] > 9e9             # 10년 뒤 정리에도 남음
+    run(go())
+
+
 def test_hostile_report_values_are_cleaned(tmp_path):
     _, h = _hub(tmp_path)
     i, key = run(h.fwb.enroll("web01", "me"))

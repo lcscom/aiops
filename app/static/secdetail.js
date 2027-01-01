@@ -37,7 +37,7 @@
     let d = null, fl = null; if (st.host === "*") try { fl = await A.api("GET", "/api/security/servers/fleet", undefined, {background: true}); } catch (e) { A.fail("전체 비교", e); }
     if (st.host && st.host !== "*") try { d = await A.api("GET", `/api/security/windows/host?host=${encodeURIComponent(st.host)}&hours=${st.hours}`, undefined, {background: true}); } catch (e) { A.fail("서버 상세", e); }
     st.d = d; clearTimeout(st.poll);
-    if (d && d.fwb && (d.fwb.agent === "wait" || d.fwb.agent === "ok" && d.fwb.items.some(x => x.st === "wait"))) st.poll = setTimeout(() => { if (st.host === d.host && box.offsetParent && !document.hidden && !$(".modal")) loadWin(); }, 6000);      // 적용될 때까지 상태를 따라감
+    if (d && d.fwb && (d.fwb.agent === "wait" || d.fwb.agent === "ok" && d.fwb.items.some(x => x.st === "wait"))) st.poll = setTimeout(() => { if (st.host === d.host && box.offsetParent && !document.hidden && !$(".modal")) loadWin(); }, 2500);      // 적용될 때까지 상태를 따라감
     const miss = o.public_vms, tops = $$(".tm-scroll", box).map(x => x.scrollTop);
     box.innerHTML = `${miss.length ? card(`공인 IP 를 쓰는데 로그가 오지 않는 VM ${miss.length}대`, `<p class="small">로그인·침입 여부는 <b>VM 안의 로그</b>에만 있습니다. 설치 명령을 그 VM 에서 한 번 실행하세요. Windows 는 최근 7일 기록부터, Linux 는 설치한 뒤의 기록부터 보입니다.</p>
         ${table(["VM", "공인 IP", "운영체제", ""], miss.map(v => `<tr><td><b>${esc(v.vm)}</b></td><td><code>${esc(v.ips.join(", "))}</code></td><td>${esc(v.os)}</td><td><button class="btn-sm solid" data-inst="${esc(v.vm)}" data-os="${v.windows ? "windows" : "linux"}">설치 명령</button></td></tr>`), "")}`) : ""}
@@ -186,43 +186,37 @@
   function banCard(d) {
     const f = d.fwb; if (!f) return "";
     const msg = {none: "이 서버는 아직 포털의 차단을 받지 않습니다. 서버에서 명령을 한 번 실행하면 그다음부터 버튼만으로 막힙니다.", wait: "설치 명령을 만들었지만 서버가 아직 연결하지 않았습니다.",
-      dead: `서버의 차단 프로그램이 ${f.last ? ago(f.last) : ""}부터 응답하지 않습니다. 이미 넣은 차단은 유지되지만 새 차단·해제는 적용되지 않습니다.`, off: `<b>Windows 방화벽이 꺼져 있어(${esc(f.off)}) 차단이 듣지 않습니다.</b> 노출 점검의 '고치는 명령'으로 켜세요.`, ok: `연결됨 · ${ago(f.last)} 확인`}[f.agent];
-    return card(`이 서버에서 차단한 주소 <small>${n(f.items.length)}</small>`, `<p class="small ${f.agent === "ok" ? "muted" : "bad"}">${msg}${f.agent !== "ok" && f.agent !== "off" && A.can("settings") ? ' <button class="btn-sm solid" data-wbanset>서버 설정 명령</button>' : ""}</p>
-      ${table(["주소", "상태", "풀리는 때", "차단한 사람", ""], f.items.map(x => `<tr><td><button class="tm-ip" data-wip="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${stOf(d, x)}</td><td class="small">${tm(x.expires)}</td><td class="small">${esc(x.by || "-")}<small class="tm-pt">${tm(x.added)}</small></td><td>${A.can("settings") ? `<button class="btn-sm" data-wunban="${esc(x.ip)}">해제</button>` : ""}</td></tr>`), "차단한 주소 없음")}`);
+      dead: `서버의 차단 프로그램이 ${f.last ? ago(f.last) : ""}부터 응답하지 않습니다. 이미 넣은 차단은 유지되지만 새 차단·해제는 적용되지 않습니다.`, off: `<b>Windows 방화벽이 꺼져 있어(${esc(f.off)}) 차단이 듣지 않습니다.</b> 노출 점검의 '고치는 명령'으로 켜세요.`, ok: `연결됨 · ${ago(f.last)} 확인 · 차단은 해제할 때까지 유지`}[f.agent];
+    return card(`이 서버에서 차단한 주소 <small>${n(f.items.length)}</small>`, `<p class="small ${f.agent === "ok" ? "muted" : "bad"}">${msg}${f.agent !== "ok" && f.agent !== "off" && A.can("settings") ? ' <button class="btn-sm solid" data-wbanset>서버 설정 명령</button>' : ""}${A.can("settings") ? ' <button class="btn-sm" data-wfeed>FortiGate 연결</button>' : ""}</p>
+      ${table(["주소", "상태", "풀리는 때", "차단한 사람", ""], f.items.map(x => `<tr><td><button class="tm-ip" data-wip="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${stOf(d, x)}</td><td class="small">${x.expires > 9e9 ? "계속" : tm(x.expires)}</td><td class="small">${esc(x.by || "-")}<small class="tm-pt">${tm(x.added)}</small></td><td>${A.can("settings") ? `<button class="btn-sm" data-wunban="${esc(x.ip)}">해제</button>` : ""}</td></tr>`), "차단한 주소 없음")}`);
   }
+  // 2.77.0 묻지 않고 바로, 기한 없이. 본인일 수 있는 주소만 한 번 확인
   async function ban(ips) {
-    const d = st.d, host = st.host; let f = null; try { f = await A.api("GET", "/api/security/feed"); } catch (_e) { /* 조회 실패면 FortiGate 선택을 빼고 진행 */ }
-    const last = f && f.pulls[0], fg = !f ? "" : f.config.enabled && last ? `FortiGate(${last.ip})가 ${ago(last.ts)} 목록을 읽어 갔습니다` : f.config.enabled && f.has_token ? "아직 FortiGate 가 목록을 읽어 간 적이 없습니다. 차단 뒤 나오는 설정을 FortiGate 에 한 번 넣으세요" : "아직 연결 전입니다. 차단 뒤 나오는 설정을 FortiGate 에 한 번 넣으세요";
-    const v = await A.modal({title: ips.length === 1 ? `${ips[0]} 차단` : `${ips.length}개 주소 차단`, ok: "차단", danger: true, html: `<p class="modal-text"><b>${esc(host)}</b> 의 Windows 방화벽에서 ${ips.length === 1 ? "이 주소에서" : "이 주소들에서"} 들어오는 접속을 모두 막습니다. ${["ok", "off"].includes(d.fwb.agent) ? "10초 안팎으로 적용됩니다." : "이 서버는 처음이라, 다음 화면의 명령을 서버에서 한 번 실행해야 적용됩니다."}</p>`,
-      fields: [{id: "days", label: "기간", type: "select", value: "30", options: [["1", "1일"], ["7", "7일"], ["30", "30일"], ["90", "90일"], ["365", "1년"]]}, ...(f ? [{id: "fg", label: "FortiGate 에서도 차단", type: "checkbox", value: !d.direct, hint: fg + (d.direct ? " · 이 서버는 FortiGate 를 거치지 않아 다른 장비만 보호합니다" : "")}] : [])]});
-    if (!v) return;
-    const body = {host, ips, days: +v.days}; let r;
+    const host = st.host; let r;
     try {
-      r = await A.api("POST", "/api/security/windows/block", body);
+      r = await A.api("POST", "/api/security/windows/block", {host, ips});
       const c = Object.entries(r.confirm);
       if (c.length) {
         const y = await A.modal({title: "본인 주소가 아닌지 확인하세요", ok: "그래도 차단", danger: true, html: `<p class="tm-geo-warn"><b>본인이 쓰는 주소를 막으면 원격 접속이 끊기고 다시 들어올 수 없습니다.</b> 그때는 이 화면에서 해제하거나 vCenter 콘솔로 들어가 푸세요.</p>${table(["주소", "이유"], c.map(([ip, why]) => `<tr><td><code>${esc(ip)}</code></td><td>${esc(why)}</td></tr>`), "")}<p class="small">침입자라면 차단한 뒤 비밀번호도 바꾸세요. 이미 열린 세션은 서버에서 직접 끊어야 할 수 있습니다.</p>`});
-        if (y) { const r2 = await A.api("POST", "/api/security/windows/block", {...body, ips: c.map(x => x[0]), force: true}); r = {...r2, added: [...r.added, ...r2.added], skipped: {...r.skipped, ...r2.skipped}}; }
+        if (y) { const r2 = await A.api("POST", "/api/security/windows/block", {host, ips: c.map(x => x[0]), force: true}); r = {...r2, added: [...r.added, ...r2.added], skipped: {...r.skipped, ...r2.skipped}}; }
       }
       const sk = Object.entries(r.skipped); if (sk.length) A.fail(`${sk.length}개는 막지 않음`, new Error(`${sk[0][0]}: ${sk[0][1]}`));
       if (!r.added.length) return loadWin();
-      let fgNew = false;
-      if (v.fg) {
-        const g = await A.api("POST", "/api/security/threats/block", {ips: r.added, days: +v.days, note: `서버 로그인 공격 — ${host}`}), gs = Object.entries(g.skipped);
-        if (gs.length) A.fail(`FortiGate 목록에서 ${gs.length}개 제외`, new Error(`${gs[0][0]}: ${gs[0][1]}`));
-        fgNew = !(f.config.enabled && last);
-      }
+      let fg = "";
+      try { const f = await A.api("GET", "/api/security/feed"); if (f.config.enabled) { const g = await A.api("POST", "/api/security/threats/block", {ips: r.added, days: 0, note: `서버 로그인 공격 — ${host}`}); if (g.added.length) fg = " · FortiGate 목록에도 넣음"; } } catch (x) { A.fail("FortiGate 목록에는 넣지 못함", x); }
       await loadWin();
-      if (!["ok", "off"].includes(r.agent)) await banSetup(); else if (r.agent === "off") A.fail("아직 막히지 않음", new Error("서버의 Windows 방화벽이 꺼져 있습니다")); else A.ok(`${r.added.length}개 차단`, "10초 안팎으로 서버 방화벽에 적용됩니다");
-      if (fgNew) window.AIOPS_GEOMAP.feed();
+      const k = `${r.added.length}개 차단`;
+      if (r.agent === "none") await banSetup();
+      else if (r.agent === "ok") A.ok(k, `몇 초 안에 막히며, 해제할 때까지 계속 막습니다${fg}`);
+      else A.fail("아직 막히지 않음", new Error(r.agent === "off" ? "서버의 Windows 방화벽이 꺼져 있습니다" : "서버에서 설정 명령을 실행해야 막힙니다. 아래 '이 서버에서 차단한 주소'를 보세요"));
     } catch (x) { A.fail("차단 실패", x); loadWin(); }
   }
   async function banSetup() {
     let r; try { r = await A.api("POST", "/api/agents/winblock", {host: st.host}); } catch (e) { return A.fail("서버 설정 명령", e); }
     const c = "powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\aiops-ipblock\\ip-block.ps1";
-    return A.modal({title: `차단 받기 설정 — ${st.host}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text"><b>${esc(st.host)}</b> 의 <b>관리자 PowerShell</b> 에 한 번만 붙여 넣으세요. 그다음부터는 이 화면의 차단·해제 버튼이 10초 안팎으로 그 서버의 Windows 방화벽에 적용됩니다.</p>
+    return A.modal({title: `차단 받기 설정 — ${st.host}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text"><b>${esc(st.host)}</b> 의 <b>관리자 PowerShell</b> 에 한 번만 붙여 넣으세요. 그다음부터는 이 화면의 차단·해제 버튼이 몇 초 안에 그 서버의 Windows 방화벽에 적용됩니다. 이미 누른 차단은 설치하자마자 적용됩니다.</p>
       <pre class="tm-cli">${esc(r.install)}</pre>
-      <p class="small">· 서버가 10초마다 자기 차단 목록을 가져갑니다. 포털이 서버에 접속하거나 명령을 실행하지 않으며, 받을 수 있는 것은 차단할 IP 뿐입니다.<br>· 내부 대역은 막지 않으므로 잘못 막아도 내부망과 vCenter 콘솔로는 들어올 수 있습니다.<br>· 명령에는 이 서버 전용 비밀 값이 있어 지금만 보입니다. 다시 만들면 이전 것은 못 씁니다.</p>
+      <p class="small">· 서버가 포털에 연결해 자기 차단 목록을 받아 갑니다. 포털이 서버에 접속하거나 명령을 실행하지 않으며, 받을 수 있는 것은 차단할 IP 뿐입니다.<br>· 내부 대역은 막지 않으므로 잘못 막아도 내부망과 vCenter 콘솔로는 들어올 수 있습니다.<br>· 명령에는 이 서버 전용 비밀 값이 있어 지금만 보입니다. 다시 만들면 이전 것은 못 씁니다.</p>
       <h5>관리</h5><pre class="tm-cli">${esc(`${c} -Status     # 상태\n${c} -Clear      # 급할 때: 차단을 모두 풀고 멈춤\n${c} -Uninstall  # 제거(규칙 포함)`)}</pre>`}).then(() => loadWin());
   }
   async function autoblock() {
@@ -281,10 +275,11 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
       if (e.target.closest("[data-wab]")) return autoblock();
       const bn = e.target.closest("[data-wban]"); if (bn) return ban([bn.dataset.wban]);
       if (e.target.closest("[data-wbanall]")) return ban(bulkIps(st.d));
+      if (e.target.closest("[data-wfeed]")) return window.AIOPS_GEOMAP.feed();
       if (e.target.closest("[data-wbanset]")) return banSetup();
       const ub = e.target.closest("[data-wunban]"); if (ub) { try { await A.api("DELETE", "/api/security/windows/block", {host: st.host, ips: [ub.dataset.wunban]}); 
         let fg = ""; try { const g = (await A.api("GET", "/api/security/feed")).blocks.find(x => x.ip === ub.dataset.wunban && (x.note || "").endsWith(`— ${st.host}`)); if (g) { await A.api("DELETE", "/api/security/threats/block", {ips: [g.ip]}); fg = " · FortiGate 목록에서도 뺐습니다"; } } catch (x) { A.fail("FortiGate 목록에서는 빼지 못함", x); }
-        A.ok("차단 해제", (st.d.fwb.agent === "ok" ? "10초 안팎으로 서버에서 풀립니다" : "서버가 연결되면 풀립니다") + fg); } catch (x) { A.fail("해제 실패", x); } return loadWin(); }
+        A.ok("차단 해제", (st.d.fwb.agent === "ok" ? "몇 초 안에 서버에서 풀립니다" : "서버가 연결되면 풀립니다") + fg); } catch (x) { A.fail("해제 실패", x); } return loadWin(); }
       const wu = e.target.closest("[data-wuser]"); if (wu) return account(wu.dataset.wuser);
       const wc = e.target.closest("[data-wact]"); if (wc) return ({triage, changes})[wc.dataset.wact] ? ({triage, changes})[wc.dataset.wact]() : report(wc.dataset.wact);
       const wi = e.target.closest("[data-wip]"); if (wi) return window.AIOPS_GEOMAP.ip(wi.dataset.wip);

@@ -297,12 +297,12 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
 
     @r.post("/api/security/windows/block")
     async def winblock_add(request: Request):
-        """{host, ips, days 1~365, force} — 로그인에 성공했거나 접속 중인 주소는 confirm 으로 돌려주고 force 일 때만"""
+        """{host, ips, days 0=계속(기본)~365, force} — 로그인에 성공했거나 접속 중인 주소는 confirm 으로 돌려주고 force 일 때만"""
         b = await _json(request)
         host = str(b.get("host") or "")
         await _known_host(host)
         try:
-            days = max(1, min(365, int(b.get("days", 30))))
+            days = max(0, min(365, int(b.get("days", 0))))
         except (TypeError, ValueError):
             raise HTTPException(400, "기간(일)은 숫자여야 합니다") from None
         res = await HUB.fwb.add(host, _ips(b), days, str(b.get("note") or ""), who(request).get("user", ""), b.get("force") is True, client_ip(request))

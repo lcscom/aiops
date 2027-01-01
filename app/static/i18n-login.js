@@ -14,6 +14,7 @@ window.AIOPS_I18N_EN = {
 "객체 필요": "Object required",
 "검증 실패": "Validation failed",
 "경로": "Path",
+"계속": "Permanent",
 "계정": "Account",
 "계정으로 로그인할 수 있습니다": "account can sign in",
 "계정은 사내 디렉터리에서 비밀번호를 변경하세요": "accounts must change their password in the corporate directory",

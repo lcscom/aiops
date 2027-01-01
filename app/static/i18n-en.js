@@ -5741,5 +5741,7 @@ window.AIOPS_I18N_EN = {
 "본인 주소가 아닌지 확인하세요": "Make sure this is not your own address",
 "FortiGate 에서도 차단": "Also block on FortiGate",
 "켜고 주소 만들기": "Turn on and create URL",
-"차단한 주소 없음": "No blocked addresses"
+"차단한 주소 없음": "No blocked addresses",
+"계속": "Permanent",
+"FortiGate 연결": "Connect FortiGate"
 };

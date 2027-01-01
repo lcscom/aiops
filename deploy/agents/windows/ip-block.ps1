@@ -2,7 +2,7 @@
 .SYNOPSIS
   VCF AIops — 포털에서 누른 IP 차단을 이 서버의 Windows 방화벽에 적용
 
-  10초마다 포털에서 이 서버의 차단 목록을 가져와 방화벽 규칙 'AIOps-PortalBlock-*' 에 넣는다. 그 밖의 설정은 바꾸지 않으며, 포털이 명령을 보내 실행하게 할 수는 없다.
+  포털에 이 서버의 차단 목록을 물어 두고(바뀌면 즉시 답을 받음) 방화벽 규칙 'AIOps-PortalBlock-*' 에 넣는다. 그 밖의 설정은 바꾸지 않으며, 포털이 명령을 보내 실행하게 할 수는 없다.
   목록은 서버마다 다른 비밀 값으로 서명을 확인한 것만 쓴다(비밀 값은 통신에 싣지 않음).
   내부 대역·이 서버 주소·-Allow 주소는 포털이 보내도 막지 않는다. 지금 원격으로 접속 중인 주소는 포털에서 '그래도 차단'을 고른 때만 막는다.
   포털에 닿지 않으면 마지막 목록을 그대로 쓰고, 기간이 지난 주소는 스스로 푼다.
@@ -77,26 +77,26 @@ function Get-OffProfiles {
     $on = @{}; Get-NetFirewallProfile | ForEach-Object { $on["$($_.Name)"] = "$($_.Enabled)" -eq 'True' }
     @(Get-NetConnectionProfile | ForEach-Object { if ("$($_.NetworkCategory)" -like 'Domain*') { 'Domain' } else { "$($_.NetworkCategory)" } } | Select-Object -Unique | Where-Object { -not $on[$_] })
 }
-function Get-Remote($cfg, [string]$rev, [int]$count, [string[]]$off, [string[]]$skip) {       # 서명이 맞는 본문만 돌려줌. 실패는 예외
+function Get-Remote($cfg, [string]$rev, [int]$count, [string[]]$off, [string[]]$skip, [switch]$Wait) {       # 서명이 맞는 본문만 돌려줌. 실패는 예외
     $n = [guid]::NewGuid().ToString('N'); $o = $off -join ','; $k = @($skip | Select-Object -First 30) -join ','
-    $u = "$($cfg.Server)/feed/winblock/$($cfg.Id)?n=$n&r=$rev&c=$count&o=$o&k=$([uri]::EscapeDataString($k))&s=$(Get-Sig $cfg.Key "$n|$rev|$count|$o|$k")"
-    $err = & "$env:SystemRoot\System32\curl.exe" -fsSk --noproxy '*' --max-time 20 --max-filesize 2000000 $u -o $BodyFile 2>&1
+    $u = "$($cfg.Server)/feed/winblock/$($cfg.Id)?n=$n&r=$rev&c=$count&o=$o&k=$([uri]::EscapeDataString($k))&s=$(Get-Sig $cfg.Key "$n|$rev|$count|$o|$k")$(if ($Wait) { '&w=1' })"
+    $err = & "$env:SystemRoot\System32\curl.exe" -fsSk --noproxy '*' --max-time 40 --max-filesize 2000000 $u -o $BodyFile 2>&1
     if ($LASTEXITCODE) { throw "포털에서 목록을 받지 못함: $err" }
     $t = [IO.File]::ReadAllText($BodyFile); $i = $t.IndexOf("`n"); $body = $t.Substring($i + 1)
     if ($i -lt 1 -or $t.Substring(0, $i) -cne "AIOPSBLOCK1 $(Get-Sig $cfg.Key "$n`n$body")") { throw '목록의 서명이 맞지 않아 쓰지 않음' }
     $body
 }
 function Start-Loop {
-    $c = Get-Content $CfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; $body = ''; $rev = '-'; $done = $null; $plan = @{ on = @(); skip = @() }; $bad = ''
+    $c = Get-Content $CfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; $body = ''; $rev = '-'; $done = $null; $plan = @{ on = @(); skip = @() }; $bad = ''; $quick = $false
     if (Test-Path $ListFile) { $body = [IO.File]::ReadAllText($ListFile) }
     Log '시작'
     while ($true) {
         try {
             try {
-                $new = Get-Remote $c $rev $plan.on.Count @(Get-OffProfiles) $plan.skip
-                if ($new -cne $body) { $body = $new; [IO.File]::WriteAllText($ListFile, $body) }
+                $new = Get-Remote $c $rev $plan.on.Count @(Get-OffProfiles) $plan.skip -Wait
+                $quick = $true; if ($new -cne $body) { $body = $new; [IO.File]::WriteAllText($ListFile, $body) }
                 if ($bad) { Log '포털 연결 복구'; $bad = '' }
-            } catch { if ("$($_.Exception.Message)" -ne $bad) { $bad = "$($_.Exception.Message)"; Log "$bad — 마지막 목록을 계속 씀" } }
+            } catch { $quick = $false; if ("$($_.Exception.Message)" -ne $bad) { $bad = "$($_.Exception.Message)"; Log "$bad — 마지막 목록을 계속 씀" } }
             $self = @(Get-NetIPAddress -ErrorAction SilentlyContinue | ForEach-Object { "$($_.IPAddress)" })
             $plan = Get-Plan @(Read-List $body) (Epoch) $self @(Get-Live) @($c.Allow)
             $sig = $plan.on -join ','
@@ -105,7 +105,7 @@ function Start-Loop {
             $r = if ($body -match '^rev ([0-9a-f]{12})\n') { $Matches[1] } else { '-' }
             if ($r -ne $rev -or $fresh) { $rev = $r; continue }            # 적용 결과를 기다리지 않고 바로 알림
         } catch { $done = $null; Log "오류: $($_.Exception.Message)"; Start-Sleep 20 }
-        Start-Sleep 10
+        Start-Sleep $(if ($quick) { 1 } else { 10 })
     }
 }
 if ($Run) { Start-Loop; return }
@@ -142,7 +142,7 @@ if ($Install) {
     Register-ScheduledTask -TaskName $Task -Action $act -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $set -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask $Task
     for ($i = 0; $i -lt 15 -and -not (Test-Path $ListFile); $i++) { Start-Sleep 2 }
-    Write-Host '설치했습니다 — 이제 포털에서 차단을 누르면 10초 안팎으로 이 서버의 방화벽에 적용됩니다.' -ForegroundColor Green
+    Write-Host '설치했습니다 — 이제 포털에서 차단을 누르면 몇 초 안에 이 서버의 방화벽에 적용됩니다.' -ForegroundColor Green
 }
 if ($Install -or $Status) {
     $t = Get-ScheduledTask $Task -ErrorAction SilentlyContinue
