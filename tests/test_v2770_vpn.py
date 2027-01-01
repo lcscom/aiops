@@ -2,6 +2,7 @@
 import asyncio
 import time
 
+import fg_nsx_mock as M
 from app import fgvpn as V
 from app.fortigate import parse_line
 from test_v2550_threatmap import _hub
@@ -57,7 +58,7 @@ def test_live_list_from_device(tmp_path):
     d = run(h.vpn.view())
     n = {r["user"]: r for r in d["now"]}
     assert set(n) == {"kim", "lee"} and n["kim"]["ip"] == A and n["kim"]["mfa"] is False and n["kim"]["bytes"] == 462000000 and n["lee"]["kind"] == "IPsec" and n["lee"]["vip"] == "10.10.99.3"
-    assert abs(time.time() - n["kim"]["start"] - 3600) < 120 and d["devs"][0]["ok"]
+    assert abs(n["kim"]["start"] - (M.T0 - 3600)) < 2 and d["devs"][0]["ok"]
     u = {x["user"]: x for x in d["users"]}
     assert "park" in u and u["park"]["n"] >= 5 and not u["park"]["now"] and d["fails"][0]["n"] == 20
     k = len(d["now"]) + len(d["recent"])
