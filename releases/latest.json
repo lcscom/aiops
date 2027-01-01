@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.80.0",
- "created": "2027-01-01T20:15:32+0900",
- "sha256": "d92462c11a112d65a69e6f6fb3f52512b5502ac9504c9ab108ae88fe5910a87d",
- "size": 67478040,
+ "version": "2.80.1",
+ "created": "2027-01-01T20:43:40+0900",
+ "sha256": "131ac4d7789d43468b05b6eb2de7ea5bf2e6de0c8347095f0419e30e7cd459c6",
+ "size": 67478282,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.80.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.80.1.tgz.part00",
    "size": 26214400,
-   "sha256": "c10346255d74705496733d2f448c65b3791b5fd2e9c4c159fad6f8bfa4af33f5"
+   "sha256": "bc714f4226c339ee45b51a7262d85d4137b32056a4f7c0b58d1e27011e36605d"
   },
   {
-   "name": "vcf-aiops-patch-2.80.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.80.1.tgz.part01",
    "size": 26214400,
-   "sha256": "9807d3f14fa130ed269ee6a8aaea8251096d39f82c4cea19e3b9f2b27555dac1"
+   "sha256": "6f0e32a29980e93c9c84b3e1bf72920b33c1e704688caf34b173170fba5a7016"
   },
   {
-   "name": "vcf-aiops-patch-2.80.0.tgz.part02",
-   "size": 15049240,
-   "sha256": "3cef1fdca03129e663620b1a0be2a704b13790d97a6f32be551e1b68eae8fdd8"
+   "name": "vcf-aiops-patch-2.80.1.tgz.part02",
+   "size": 15049482,
+   "sha256": "673c49ef76017045b6c9203b8a890c6e555d81486f7a70160d165c2c22916905"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.80.1",
+   "title": "Defender 모듈 오탐 수정"
+  },
   {
    "version": "2.80.0",
    "title": "자동 차단을 상황에 맞게"
@@ -99,10 +103,6 @@
   {
    "version": "2.63.0",
    "title": "NSX 값이 오래됐을 때 지금 속도는 vCenter 로"
-  },
-  {
-   "version": "2.62.0",
-   "title": "NSX 9.1.1 API 재검토: 실시간 통계·정확한 속도·DFW 규칙 적중·API 점검"
   }
  ]
 }
