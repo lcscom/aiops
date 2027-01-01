@@ -116,7 +116,7 @@
   function board(b) {
     const can = A.can("settings"), q = (st.bq || "").toLowerCase(), L = b.log.filter(x => !q || [x.ip, x.host, x.by, x.note].some(v => String(v || "").toLowerCase().includes(q)));
     return `${card("서버 차단 현황", `${can ? `<p class="sd-acts small"><label><input type="checkbox" data-bshare ${b.share ? "checked" : ""}> <b>모든 서버에 함께 차단</b></label> <span class="muted">한 서버에서 막거나 풀면 연결된 모든 서버에 같이 적용(자동 차단 포함). 그 서버에 로그인한 적 있는 주소는 그 서버에서만 뺌</span></p>` : b.share ? '<p class="small muted">모든 서버에 함께 차단 켜짐</p>' : ""}
-      ${table(["서버", "차단 프로그램", "막은 주소", "막았는데도 들어오는 주소", "자동 차단"], b.hosts.map(h => `<tr><td><button class="tm-ip" data-wh="${esc(h.host)}"><b>${esc(h.host)}</b></button><small class="tm-pt">${h.os === "linux" ? "Linux" : "Windows"}</small></td><td>${AG[h.agent]}${h.last ? `<small class="tm-pt">${ago(h.last)}</small>` : ""}${h.old ? '<small class="tm-pt bad">업데이트 필요(대역 차단 안 됨)</small>' : ""}</td><td>${h.agent === "ok" ? n(h.on) : 0}${h.n > h.on ? `<small class="tm-pt">목록 ${n(h.n)}개</small>` : ""}${h.nets ? `<small class="tm-pt">대역 ${n(h.nets)}개 포함</small>` : ""}</td><td>${h.leak ? `<b class="bad">${n(h.leak)}</b>` : "0"}</td><td>${h.auto ? `${h.auto}번 실패` : "꺼짐"}</td></tr>`), "서버 없음")}`)}
+      ${table(["서버", "차단 프로그램", "막은 주소", "막았는데도 들어오는 주소", "자동 차단"], b.hosts.map(h => `<tr><td><button class="tm-ip" data-wh="${esc(h.host)}"><b>${esc(h.host)}</b></button><small class="tm-pt">${h.os === "linux" ? "Linux" : "Windows"}</small></td><td>${AG[h.agent]}${h.last ? `<small class="tm-pt">${ago(h.last)}</small>` : ""}${h.old ? '<small class="tm-pt bad">업데이트 필요(대역 차단 안 됨)</small>' : ""}</td><td>${h.agent === "ok" ? n(h.on) : 0}${h.n > h.on ? `<small class="tm-pt">목록 ${n(h.n)}개</small>` : ""}${h.nets ? `<small class="tm-pt">대역 ${n(h.nets)}개 포함</small>` : ""}</td><td>${h.leak ? `<b class="bad">${n(h.leak)}</b>` : "0"}</td><td>${h.auto ? `${h.auto}번 실패${h.cc.length ? `<small class="tm-pt">${h.cc.map(c => esc(cname(c))).join("·")} 밖은 1번</small>` : ""}${h.net ? '<small class="tm-pt">대역 자동</small>' : ""}` : "꺼짐"}</td></tr>`), "서버 없음")}`)}
       ${card(`차단 이력 <small>최근 ${n(b.log.length)}건</small>`, `<p class="sd-acts"><input type="search" data-bq placeholder="주소·서버·사람으로 찾기" value="${esc(st.bq || "")}" aria-label="주소·서버·사람으로 찾기"></p>${table(["시각", "동작", "주소", "어디", "누가", "내용"], L.map(x => `<tr><td>${tm(x.ts)}</td><td>${x.act === "block" ? "차단" : "해제"}</td><td><code>${esc(x.ip)}</code></td><td>${esc(x.host)}</td><td>${esc(x.by || "-")}</td><td class="small wrap">${esc(x.note || "")}</td></tr>`), "이력 없음")}`)}`;
   }
   function fleet(f) {
@@ -201,13 +201,34 @@
   const bulkIps = d => d.attackers.filter(a => a.ext && !a.ok && !a.mine && a.n >= 10 && !d.fwb.items.some(i => i.ip === a.ip || i.ip === net(a.ip))).map(a => a.ip);
   const netBar = d => d.fwb && A.can("settings") ? netLine(nets(d.attackers.filter(a => a.ext), k => d.fwb.items.some(i => i.ip === k)), "data-wban") : "";
   const bulk = d => { const k = d.fwb && A.can("settings") ? bulkIps(d).length : 0; return k ? `<p><button class="btn-sm solid" data-wbanall>10번 이상 실패한 외부 IP ${k}개 모두 차단</button> <span class="small muted">로그인에 성공한 주소는 뺌</span></p>` : ""; };
+  // 2.80.0 날짜별 실패(막대)와 그날 막은 주소(아래 숫자)
+  function trend(T) {
+    if (!T || !T.some(x => x.fail)) return "";
+    const mx = Math.max(...T.map(x => x.fail));
+    return `<div class="sd-tr" role="img" aria-label="날짜별 로그인 실패와 차단">${T.map((x, i) => { const b = x.auto + x.man; return `<i title="${x.day} · 실패 ${n(x.fail)} · 차단 ${n(b)}"><span><b style="height:${x.fail ? Math.max(3, x.fail / mx * 100) : 0}%"></b></span><em>${b ? n(b) : ""}</em><small>${i % 5 === 4 ? x.day.slice(5).replace("-", "/") : ""}</small></i>`; }).join("")}</div><p class="small muted"><i class="sd-lg bb"></i>외부·내부 로그인 실패(하루 최대 ${n(mx)}) · <b class="sd-auto">초록 숫자</b> 그날 막은 주소</p>`;
+  }
+  async function preview() {
+    const host = st.host; let r; try { r = await A.api("GET", `/api/security/windows/block/preview?host=${encodeURIComponent(host)}`); } catch (e) { return A.fail("미리보기", e); }
+    if (!r.total) return A.modal({title: "자동 차단 미리보기", ok: "", cancel: "닫기", html: '<p class="modal-text">지난 30일에 외부에서 온 로그인 실패가 없어 비교할 것이 없습니다.</p>'});
+    const ms = {}; r.rows.forEach(x => x.self.forEach(s => { ms[s.ip] = s; })); const M = Object.values(ms);
+    const row = x => `<tr class="${x.now ? "sd-now" : ""}"><td><b>${x.n}번 실패</b>${x.cc.length ? '<small class="tm-pt">한국 밖은 1번</small>' : ""}</td><td>${n(x.hit)}</td><td>${n(x.saved)} <small class="muted">${Math.round(x.saved / r.total * 100)}%</small></td><td>${x.nself ? `<b class="bad">${n(x.nself)}곳</b>` : "없음"}</td><td>${x.now ? "지금 설정" : `<button class="btn-sm" data-pset="${x.n}|${x.cc.join(",")}">이걸로 켜기</button>`}</td></tr>`;
+    return A.modal({title: `자동 차단 미리보기 — ${r.host}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text">${tm(r.from)}부터의 기록에 대 보았습니다. 외부 주소 ${n(r.ips)}곳에서 로그인 실패 ${n(r.total)}회. 이 화면을 여는 것만으로는 아무것도 막지 않습니다.</p>
+      ${table(["기준", "막혔을 주소", "줄었을 실패", "본인이 막혔을 수 있는 주소", ""], r.rows.filter(x => r.geo || !x.cc.length).map(row), "")}
+      ${M.length ? `<div class="sd-nets"><b>막힌 뒤 로그인에 성공한 주소 — 본인이라면 그때 못 들어왔을 것입니다</b>${M.slice(0, 20).map(s => `<div><code>${esc(s.ip)}</code> ${esc([cname(s.cc), s.own].filter(Boolean).join(" "))} · ${esc(s.user)} · 기준을 넘은 때 ${tm(s.at)} · 로그인 ${tm(s.ts)}</div>`).join("")}<small class="muted">본인 주소면 기준을 더 느슨하게 고르세요. 본인이 아니면 침입일 수 있으니 바로 확인하세요.</small></div>` : '<p class="small">어느 기준에서도 나중에 로그인에 성공한 주소가 막히지 않았습니다.</p>'}
+      <p class="small muted">시간 단위 기록으로 계산해 실제와 조금 다를 수 있습니다. 회사 VPN 이나 해외에서 접속한다면 '한국 밖은 1번'은 피하세요.</p>`,
+      onOpen: m => m.addEventListener("click", async e => { const b = e.target.closest("[data-pset]"); if (!b) return; const [k, c] = b.dataset.pset.split("|"); m.querySelector("[data-x]").click(); await setAuto(+k, c ? c.split(",") : [], !!(st.fwb && st.fwb.net), host); })});
+  }
+  async function setAuto(k, cc, net, host = st.host) {
+    try { const r = await A.api("POST", "/api/security/windows/block/auto", {host, n: k, cc, net}); if (!k) A.ok("자동 차단 끔", "이미 막은 주소는 그대로 둡니다"); else if (r.agent === "none") await banSetup(); else A.ok("자동 차단 켬", `24시간에 ${k}번 실패한 외부 주소를 막습니다${cc.length ? " · 허용한 나라 밖은 1번" : ""}`); } catch (x) { A.fail("자동 차단", x); }
+    loadWin();
+  }
   function banCard(d) {
-    const f = d.fwb; if (!f) return "";
+    const f = st.fwb = d.fwb; if (!f) return "";
     const msg = {none: "이 서버는 아직 포털의 차단을 받지 않습니다. 서버에서 명령을 한 번 실행하면 그다음부터 버튼만으로 막힙니다.", wait: "설치 명령을 만들었지만 서버가 아직 연결하지 않았습니다.",
       dead: `서버의 차단 프로그램이 ${f.last ? ago(f.last) : ""}부터 응답하지 않습니다. 이미 넣은 차단은 유지되지만 새 차단·해제는 적용되지 않습니다.`, off: `<b>Windows 방화벽이 꺼져 있어(${esc(f.off)}) 차단이 듣지 않습니다.</b> 노출 점검의 '고치는 명령'으로 켜세요.`, ok: `연결됨 · ${ago(f.last)} 확인 · 차단은 해제할 때까지 유지`}[f.agent];
     const bad = f.items.filter(x => x.st === "on" && x.after), lx = d.os === "linux";
-    const auto = A.can("settings") ? `<p class="sd-acts small"><label>자동 차단 ${autoSel(f.auto, "data-wauto", [3, 5, 10, 30])}</label> <span class="muted">24시간에 이만큼 틀린 외부 주소를 30일 차단 · 최근 30일에 로그인에 성공한 주소와 '내 접속'은 빼고</span></p>` : f.auto ? `<p class="small muted">자동 차단 켜짐 — ${f.auto}번 실패</p>` : "";
-    return card(`이 서버에서 차단한 주소 <small>${n(f.items.length)}</small>`, `<p class="small ${f.agent === "ok" ? "muted" : "bad"}">${msg}${f.agent !== "ok" && f.agent !== "off" && A.can("settings") ? ' <button class="btn-sm solid" data-wbanset>서버 설정 명령</button>' : ""}${A.can("settings") ? ' <button class="btn-sm" data-wfeed>FortiGate 연결</button>' : ""}</p>${auto}${bad.length ? `<p class="tm-geo-warn"><b>차단했는데도 로그인 실패가 들어오는 주소 ${n(bad.length)}개</b> — ${bad.slice(0, 3).map(x => esc(x.ip)).join(", ")}. ${lx ? "서버에서 <code>sudo nft list table inet aiops_block</code> 로 규칙을 확인하세요." : "방화벽 규칙과 서비스가 켜져 있는지 확인하세요."}</p>` : ""}
+    const auto = A.can("settings") ? `<p class="sd-acts small"><label>자동 차단 ${autoSel(f.auto, "data-wauto", [3, 5, 10, 30])}</label> <button class="btn-sm" data-wprev>켜기 전 미리보기</button> <span class="muted">24시간에 이만큼 틀린 외부 주소를 차단 — 처음 30일, 다시 오면 90일, 세 번째부터 계속 · 최근 30일에 로그인에 성공한 주소와 '내 접속'은 빼고</span></p>${f.auto ? `<p class="sd-acts small"><label><input type="checkbox" data-wkr ${f.cc.length ? "checked" : ""}> <b>${f.cc.length ? f.cc.map(c => esc(cname(c))).join("·") : "한국"} 밖에서는 한 번만 틀려도 차단</b></label> <label><input type="checkbox" data-wnet ${f.net ? "checked" : ""}> <b>이웃 주소 3개가 막히면 대역째 차단</b> <span class="muted">(해외만)</span></label></p>` : ""}` : f.auto ? `<p class="small muted">자동 차단 켜짐 — ${f.auto}번 실패${f.cc.length ? ` · ${f.cc.map(c => esc(cname(c))).join("·")} 밖은 1번` : ""}</p>` : "";
+    return card(`이 서버에서 차단한 주소 <small>${n(f.items.length)}</small>`, `<p class="small ${f.agent === "ok" ? "muted" : "bad"}">${msg}${f.agent !== "ok" && f.agent !== "off" && A.can("settings") ? ' <button class="btn-sm solid" data-wbanset>서버 설정 명령</button>' : ""}${A.can("settings") ? ' <button class="btn-sm" data-wfeed>FortiGate 연결</button>' : ""}</p>${auto}${trend(f.trend)}${bad.length ? `<p class="tm-geo-warn"><b>차단했는데도 로그인 실패가 들어오는 주소 ${n(bad.length)}개</b> — ${bad.slice(0, 3).map(x => esc(x.ip)).join(", ")}. ${lx ? "서버에서 <code>sudo nft list table inet aiops_block</code> 로 규칙을 확인하세요." : "방화벽 규칙과 서비스가 켜져 있는지 확인하세요."}</p>` : ""}
       ${A.can("settings") ? '<p class="sd-acts small"><input data-wman placeholder="1.2.3.4 또는 1.2.3.0/24" aria-label="차단할 주소"> <button class="btn-sm" data-wmanb>차단</button></p>' : ""}${f.items.some(x => x.st === "old") ? '<p class="tm-geo-warn">이 서버의 차단 프로그램이 이전 버전이라 <b>대역 차단이 적용되지 않습니다.</b> 설정 명령을 다시 실행하면 업데이트됩니다. <button class="btn-sm solid" data-wbanset>서버 설정 명령</button></p>' : ""}
       ${table(["주소", "상태", "효과", "풀리는 때", "차단한 사람", ""], f.items.map(x => `<tr><td>${x.ip.includes("/") ? `<code>${esc(x.ip)}</code>` : `<button class="tm-ip" data-wip="${esc(x.ip)}">${esc(x.ip)}</button>`}</td><td>${stOf(d, x)}</td><td class="small">${effect(x)}</td><td class="small">${x.expires > 9e9 ? "계속" : tm(x.expires)}</td><td class="small">${esc(x.by || "-")}${x.note ? `<small class="tm-pt">${esc(x.note)}</small>` : ""}<small class="tm-pt">${tm(x.added)}</small></td><td>${A.can("settings") ? `<button class="btn-sm" data-wunban="${esc(x.ip)}">해제</button>` : ""}</td></tr>`), "차단한 주소 없음")}`);
   }
@@ -355,6 +376,7 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
       const ba = e.target.closest("[data-ball]"); if (ba) { try {
         const r = await A.api("POST", "/api/security/windows/block", {host: "*", ips: [ba.dataset.ball], note: "여러 서버를 노리는 주소"}), sk = Object.entries(r.skipped)[0];
         !r.hosts ? A.fail("막을 수 있는 서버 없음", new Error("서버를 눌러 '서버 설정 명령'을 먼저 실행하세요")) : sk ? A.fail("막지 않음", new Error(`${sk[0]}: ${sk[1]}`)) : A.ok(`서버 ${r.hosts}대에서 차단`, r.live < r.hosts ? `응답 없는 ${r.hosts - r.live}대는 다시 연결되면 적용됩니다` : "몇 초 안에 적용됩니다"); } catch (x) { A.fail("차단 실패", x); } return loadWin(); }
+      if (e.target.closest("[data-wprev]")) return preview();
       if (e.target.closest("[data-wmanb]")) { const v = $("[data-wman]", w).value.trim(); return v ? ban(v.split(/[\s,]+/)) : $("[data-wman]", w).focus(); }
       const bn = e.target.closest("[data-wban]"); if (bn) return ban([bn.dataset.wban]);
       if (e.target.closest("[data-wbanall]")) return ban(bulkIps(st.d));
@@ -383,9 +405,9 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
     w.addEventListener("change", async e => {
       const s = e.target.closest("[data-bshare]");
       if (s) { try { await A.api("POST", "/api/security/servers/blocks", {share: s.checked}); A.ok(s.checked ? "모든 서버에 함께 차단 켬" : "함께 차단 끔", s.checked ? "이미 막은 주소도 연결된 모든 서버에 적용합니다" : "이미 막은 주소는 그대로 둡니다"); } catch (x) { A.fail("설정 실패", x); } return loadWin(); }
-      const a = e.target.closest("[data-wauto]"); if (!a) return;
-      try { const r = await A.api("POST", "/api/security/windows/block/auto", {host: st.host, n: +a.value}); if (!+a.value) A.ok("자동 차단 끔", "이미 막은 주소는 그대로 둡니다"); else if (r.agent === "none") await banSetup(); else A.ok("자동 차단 켬", `24시간에 ${a.value}번 실패한 외부 주소를 막습니다`); } catch (x) { A.fail("자동 차단", x); }
-      a.blur(); loadWin();
+      const a = e.target.closest("[data-wauto],[data-wkr],[data-wnet]"); if (!a || !st.fwb) return;
+      const g = x => $(x, w), c = g("[data-wkr]"), t = g("[data-wnet]"); a.blur();
+      return setAuto(+g("[data-wauto]").value, c && c.checked ? st.fwb.cc.length ? st.fwb.cc : ["KR"] : [], !!(t && t.checked));
     });
     v.addEventListener("change", e => { if (e.target.matches("[data-devsel]")) { st.dev = e.target.value; loadDev(); } });
     const p = $("#sec-vpn");

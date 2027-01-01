@@ -1,6 +1,7 @@
 """2.76.0 포털에서 누른 IP 차단을 서버(Windows·2.78.0 Linux)가 스스로 가져가 자기 방화벽에 적용 — 포털은 서버에 접속하거나 명령을 보내지 않는다.
   서버(ip-block.ps1 · ip-block.sh)가 10초마다 GET /feed/winblock/{id} → 그 서버의 목록. 요청·응답 모두 서버별 비밀 값의 HMAC 로 확인하며 비밀 값은 오가지 않는다(자체 서명 인증서여도 목록을 바꿔치기할 수 없음).
   2.79.0 대역(IPv4 /24) 차단 · 모든 서버에 함께 차단 · VPN 로그인 공격 자동 차단 · 이력
+  2.80.0 자동 차단: 허용한 나라 밖은 한 번 · 이웃 주소는 대역째 · 다시 오면 더 길게 · 켜기 전 미리보기
   응답에 실을 수 있는 것은 'IP 만료 강제' 줄뿐이다."""
 from __future__ import annotations
 
@@ -60,10 +61,12 @@ class WinBlock:
     def __init__(self, hub):
         self.hub, self.store = hub, hub.win.store
         self.store.schema(SCHEMA)
-        try:
-            self.store.schema("ALTER TABLE win_block_agent ADD COLUMN ver INTEGER DEFAULT 0;")
-        except Exception:  # noqa: BLE001 — 이미 있음
-            pass
+        for c in ("win_block_agent ADD COLUMN ver INTEGER DEFAULT 0", "win_block_rule ADD COLUMN cc TEXT DEFAULT ''", "win_block_rule ADD COLUMN net INTEGER DEFAULT 0"):
+            try:
+                self.store.schema(f"ALTER TABLE {c};")
+            except Exception:  # noqa: BLE001 — 이미 있음
+                pass
+        self.opt: dict[str, tuple[frozenset, bool]] = {}   # host(소문자) → (허용한 나라, 대역 자동)
         self.bell: dict[str, asyncio.Event] = {}         # host → 목록이 바뀌면 울림
         self.rules: dict[str, int] | None = None         # host(소문자) → 자동 차단 기준 횟수
         self.hits: dict[tuple, deque] = {}               # (host, ip) → 최근 실패 시각(자동 차단용)
@@ -192,13 +195,14 @@ class WinBlock:
                 sums[r["ip"]] = sums.get(r["ip"], 0) + r["n"]
         for ip, n in sums.items():
             if n >= lim and ip not in ok and not covers(blk, ip):           # VPN 접속에 성공한 적 있는 주소는 저절로 막지 않음
-                await self.hub.resp.block([ip], AUTO_DAYS, f"VPN 자동 차단 — 24시간에 실패 {n}회", "자동")
+                d, more = await self._days("FortiGate 목록", ip)
+                await self.hub.resp.block([ip], d, f"VPN 자동 차단 — 24시간에 실패 {n}회{more}", "자동")
 
     async def board(self) -> dict[str, Any]:
         out = []
         for name, v in list(self.hub.win.hosts.items()):
             s = await self.state(name)
-            out.append({"host": name, "os": v.get("os") or "windows", **{k: s[k] for k in ("agent", "auto", "last", "off")}, "n": len(s["items"]), "on": sum(x["st"] == "on" for x in s["items"]), "nets": sum("/" in x["ip"] for x in s["items"]),
+            out.append({"host": name, "os": v.get("os") or "windows", **{k: s[k] for k in ("agent", "auto", "cc", "net", "last", "off")}, "n": len(s["items"]), "on": sum(x["st"] == "on" for x in s["items"]), "nets": sum("/" in x["ip"] for x in s["items"]),
                         "leak": sum(x["st"] == "on" and x["after"] > 0 for x in s["items"]), "old": sum(x["st"] == "old" for x in s["items"])})
         return {"hosts": sorted(out, key=lambda x: (x["agent"] == "ok", -x["leak"], x["host"])), "share": SHARE in await self._rules(), "vpn": (await self._rules()).get(VPN, 0),
                 "log": await self.store.q("SELECT ts, host, act, ip, by, note FROM win_block_log ORDER BY ts DESC, rowid DESC LIMIT 300")}
@@ -206,32 +210,129 @@ class WinBlock:
     # ---------------------------------------------------------------- 2.78.0 자동 차단
     async def _rules(self) -> dict[str, int]:
         if self.rules is None:
-            self.rules = {r["host"]: r["n"] for r in await self.store.q("SELECT host, n FROM win_block_rule")}
+            rows = await self.store.q("SELECT host, n, cc, net FROM win_block_rule")
+            self.opt = {r["host"]: (frozenset((r["cc"] or "").split()), bool(r["net"])) for r in rows}
+            self.rules = {r["host"]: r["n"] for r in rows}
         return self.rules
 
-    async def set_rule(self, host: str, n: int, by: str) -> None:
+    async def set_rule(self, host: str, n: int, by: str, cc: tuple = (), net: bool = False) -> None:
         """n=0 이면 끔. 켜면 지난 24시간 기록부터 적용"""
         await self._rules()
         if n:
             await self.store.x("INSERT INTO win_block_rule(host,n,by,ts) VALUES(?,?,?,?) ON CONFLICT(host) DO UPDATE SET n=excluded.n, by=excluded.by, ts=excluded.ts", (host.lower(), n, by, time.time()))
+            await self.store.x("UPDATE win_block_rule SET cc=?, net=? WHERE host=?", (" ".join(sorted(cc)), int(net), host.lower()))
             self.rules[host.lower()] = n
+            self.opt[host.lower()] = (frozenset(cc), net)
             await self.sweep()
         else:
             await self.store.x("DELETE FROM win_block_rule WHERE host=?", (host.lower(),))
             self.rules.pop(host.lower(), None)
+            self.opt.pop(host.lower(), None)
+
+    def _lim(self, n: int, cc, ip: str) -> int:
+        """허용한 나라 밖이면 1번. 나라를 모르면 보통 기준"""
+        return 1 if cc and (c := self.hub.geo.country(ip)) and c != "LAN" and c not in cc else n
+
+    async def _days(self, host: str, ip: str) -> tuple[int, str]:
+        """저절로 막는 기간 — 처음 30일, 두 번째 90일, 그다음은 기한 없음(0). 사람이 풀었으면 처음부터"""
+        rows = await self.store.q("SELECT act, by FROM win_block_log WHERE host=? COLLATE NOCASE AND ip=? ORDER BY ts DESC, rowid DESC LIMIT 20", (host, ip))
+        k = 0
+        for r in rows:
+            if r["act"] == "free":
+                break
+            k += r["by"] == "자동"
+        return [(AUTO_DAYS, ""), (90, " · 두 번째라 90일"), (0, f" · {k + 1}번째라 기한 없이")][min(k, 2)]
+
+    async def _nets(self) -> None:
+        """저절로 막힌 이웃 주소가 3개 이상이면 그 /24 째로. 국내(허용한 나라)와 나라를 모르는 주소는 하지 않음 — 통신사 대역에는 본인도 있을 수 있다"""
+        for h, (cc, on) in list(self.opt.items()):
+            if not on or h not in (self.rules or {}):
+                continue
+            rows = {r["ip"] for r in await self.store.q("SELECT ip FROM win_block WHERE host=? AND by='자동' AND expires>?", (h, time.time()))}
+            g: dict[str, int] = {}
+            for ip in rows:
+                if k := net24(ip):
+                    g[k] = g.get(k, 0) + 1
+            for k, c in g.items():
+                home = self.hub.geo.country(k.split("/")[0])
+                if c < 3 or not home or home == "LAN" or home in (cc or {"KR"}):
+                    continue
+                if await self.store.q1("SELECT ip FROM win_block WHERE host=? AND ip=? AND expires>?", (h, k, time.time())) or await self.store.q1("SELECT ip FROM win_block_log WHERE ip=? AND act='free' LIMIT 1", (k,)):
+                    continue                                                                          # 이미 막혔거나 사람이 푼 적 있는 대역
+                d, why = await self._days(h, k)
+                await self.add(h, [k], d, f"자동 차단 — 이웃 주소 {c}개가 막힘{why}", "자동", False)
+
+    async def preview(self, host: str) -> dict[str, Any]:
+        """지난 30일 기록에 대 보면 어땠을지 — 읽기만 한다. self: 막힌 뒤에 로그인에 성공한 주소 = 본인이 막혔을 수 있는 경우"""
+        now = time.time()
+        h1 = int(now // 3600)
+        rows = await self.store.q("SELECT ip, hr, n, users FROM win_fail WHERE host=? COLLATE NOCASE AND hr>=? ORDER BY hr LIMIT 300000", (host, h1 - 720))
+        log: dict[str, list] = {}
+        for r in await self.store.q("SELECT ip, ts, user FROM win_event WHERE host=? COLLATE NOCASE AND kind='login' AND ts>? ORDER BY ts", (host, now - 60 * 86400)):
+            log.setdefault(r["ip"], []).append(r)
+        by: dict[str, list] = {}
+        for r in rows:
+            try:
+                if not self.hub.local(r["ip"]) and ipaddress.ip_address(r["ip"]).is_global:
+                    by.setdefault(r["ip"], []).append(r)
+            except ValueError:
+                continue
+        total, h = sum(r["n"] for v in by.values() for r in v), host.lower()
+        home = {"KR"}
+        cur = await self._rules()
+        out = []
+        for cc in ((), home):
+            for n in (3, 5, 10, 30):
+                hit, saved, me, known = 0, 0, [], 0
+                for ip, v in by.items():
+                    lim, w, s, at = self._lim(n, cc, ip), deque(), 0, None
+                    for r in v:
+                        w.append(r)
+                        s += r["n"]
+                        while w[0]["hr"] <= r["hr"] - 24:
+                            s -= w.popleft()["n"]
+                        if s >= lim:
+                            at = r["hr"]
+                            break
+                    if at is None:
+                        continue
+                    oks = log.get(ip, [])
+                    if (h, ip) in self.hub.win.trust or any((at - 720) * 3600 < x["ts"] < at * 3600 for x in oks):
+                        known += 1
+                        continue
+                    hit += 1
+                    saved += sum(r["n"] for r in v if r["hr"] > at)
+                    if x := next((x for x in oks if x["ts"] >= at * 3600), None):
+                        me.append({"ip": ip, "user": x["user"], "ts": x["ts"], "at": at * 3600, "cc": self.hub.geo.country(ip), "own": self.hub.owner.label(ip)})
+                out.append({"n": n, "cc": sorted(cc), "hit": hit, "saved": saved, "known": known, "self": me[:20], "nself": len(me), "now": cur.get(h) == n and self.opt.get(h, (frozenset(), 0))[0] == frozenset(cc)})
+        return {"host": host, "total": total, "ips": len(by), "from": min((v[0]["hr"] for v in by.values()), default=0) * 3600, "rows": out, "geo": bool(self.hub.geo.db)}
+
+    async def trend(self, host: str) -> list[dict]:
+        """최근 30일 날짜별 로그인 실패와 그날 막은 주소"""
+        now = time.time()
+        day = lambda t: time.strftime("%Y-%m-%d", time.localtime(t))   # noqa: E731
+        d = {day(now - i * 86400): {"fail": 0, "auto": 0, "man": 0} for i in range(29, -1, -1)}
+        for r in await self.store.q("SELECT hr, SUM(n) n FROM win_fail WHERE host=? COLLATE NOCASE AND hr>=? GROUP BY hr", (host, int(now // 3600) - 720)):
+            if x := d.get(day(r["hr"] * 3600)):
+                x["fail"] += r["n"]
+        for r in await self.store.q("SELECT added, by FROM win_block WHERE host=? AND added>?", (host.lower(), now - 30 * 86400)):
+            if x := d.get(day(r["added"])):
+                x["auto" if r["by"] == "자동" else "man"] += 1
+        return [{"day": k, **v} for k, v in d.items()]
 
     def note(self, host: str, ip: str, n: int) -> None:
         """실시간 실패 1건 — 1시간 안에 기준을 넘으면 다음 점검(몇 초)에 막음"""
         lim = (self.rules or {}).get(host.lower())
         if not lim:
             return
+        lim = self._lim(lim, self.opt.get(host.lower(), ((), 0))[0], ip)
         now = time.time()
         q = self.hits.setdefault((host, ip), deque(maxlen=200))
         q.extend([now] * min(n, 200))
         while q and q[0] < now - 3600:
             q.popleft()
         if len(q) >= lim:
-            self.auto[(host, ip)] = f"자동 차단 — 1시간에 실패 {len(q)}회"
+            self.auto[(host, ip)] = f"자동 차단 — 1시간에 실패 {len(q)}회" if lim > 1 else "자동 차단 — 허용한 나라 밖에서 실패"
             self.hits.pop((host, ip), None)
         if len(self.hits) > 20000:
             self.hits.pop(next(iter(self.hits)))
@@ -243,11 +344,15 @@ class WinBlock:
         for h, lim in (await self._rules()).items():
             if h not in names:
                 continue
+            cc = self.opt.get(h, ((), 0))[0]
             free = {r["ip"] for r in await self.store.q("SELECT ip FROM win_block_free WHERE host=? AND ts>?", (h, now - 86400))}
-            for r in await self.store.q("SELECT ip, SUM(n) n FROM win_fail WHERE host=? AND hr>=? GROUP BY ip HAVING SUM(n)>=?", (names[h], int(now // 3600) - 23, lim)):
+            for r in await self.store.q("SELECT ip, SUM(n) n FROM win_fail WHERE host=? AND hr>=? GROUP BY ip HAVING SUM(n)>=?", (names[h], int(now // 3600) - 23, 1 if cc else lim)):
+                if r["n"] < (k := self._lim(lim, cc, r["ip"])):
+                    continue
                 if covers(free, r["ip"]):                                            # 사람이 푼 주소는 푼 뒤 새로 실패할 때만(실시간 집계) 다시 막음
                     continue
-                self.auto.setdefault((names[h], r["ip"]), f"자동 차단 — 24시간에 실패 {r['n']}회")
+                self.auto.setdefault((names[h], r["ip"]), f"자동 차단 — 24시간에 실패 {r['n']}회" if k > 1 else "자동 차단 — 허용한 나라 밖에서 실패")
+        await self._nets()
         await self._sync()
         await self._vpn()
 
@@ -257,7 +362,8 @@ class WinBlock:
         for (host, ip), why in todo.items():
             if await self.store.q1("SELECT ip FROM win_block WHERE host=? AND ip IN (?,?) AND expires>?", (host.lower(), ip, net24(ip) or ip, time.time())):
                 continue
-            await self.add(host, [ip], AUTO_DAYS, why, "자동", False)         # 본인일 수 있는 주소는 confirm 으로 빠져 막지 않음
+            d, more = await self._days(host, ip)
+            await self.add(host, [ip], d, why + more, "자동", False)         # 본인일 수 있는 주소는 confirm 으로 빠져 막지 않음
 
     async def _after(self, host: str, rows: list[dict]) -> dict[str, tuple]:
         """막은 뒤에도 실패가 들어오는가 — 시간 단위 집계라 막은 시각의 다음 시간부터"""
@@ -335,7 +441,7 @@ class WinBlock:
         aft = await self._after(host, rows)
         for x in items:
             x["after"], x["after_last"] = aft.get(x["ip"], (0, 0))
-        return {"agent": a, "auto": (await self._rules()).get(host.lower(), 0), "last": g["last"] if g else 0, "off": g["off"] if g else "", "items": sorted(items, key=lambda r: -r["added"])}
+        return {"agent": a, "auto": (await self._rules()).get(host.lower(), 0), "cc": sorted(self.opt.get(host.lower(), ((), 0))[0]), "net": bool(self.opt.get(host.lower(), ((), 0))[1]), "last": g["last"] if g else 0, "off": g["off"] if g else "", "items": sorted(items, key=lambda r: -r["added"])}
 
     async def prune(self, now: float) -> None:
         await self.store.x("DELETE FROM win_block WHERE expires<?", (now - 30 * 86400,))

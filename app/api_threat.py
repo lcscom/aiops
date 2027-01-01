@@ -349,6 +349,13 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         await audit(request, "server.block_config", "모든 서버", detail={"share": share, "vpn": vpn})
         return {"share": share, "vpn": vpn}
 
+    @r.get("/api/security/windows/block/preview")
+    async def winblock_preview(host: str):
+        """2.80.0 자동 차단을 켜기 전에 지난 30일에 대 보기(읽기만)"""
+        await _known_host(host)
+        await HUB.win.flush()
+        return await HUB.fwb.preview(host)
+
     @r.post("/api/security/windows/block/auto")
     async def winblock_auto(request: Request):
         """2.78.0 {host, n} — 실패 n회 이상인 외부 주소를 저절로 차단(0 이면 끔)"""
@@ -361,9 +368,15 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
             raise HTTPException(400, "횟수는 숫자여야 합니다") from None
         if k != 0 and not 3 <= k <= 1000:
             raise HTTPException(400, "횟수는 3~1000 또는 0(끔)")
-        await HUB.fwb.set_rule(host, k, who(request).get("user", ""))
+        cc, net = b.get("cc") or [], b.get("net") is True
+        if not isinstance(cc, list) or len(cc) > 20 or not all(isinstance(c, str) and re.fullmatch(r"[A-Z]{2}", c) for c in cc):
+            raise HTTPException(400, "나라는 KR 같은 두 글자 코드 목록")
+        if cc and not HUB.geo.db:
+            raise HTTPException(409, "IP → 국가 DB 가 없어 나라를 알 수 없습니다")
+        await HUB.win.flush()
+        await HUB.fwb.set_rule(host, k, who(request).get("user", ""), tuple(cc), net)
         await HUB.fwb.tick()
-        await audit(request, "server.block_auto", host, detail={"n": k})
+        await audit(request, "server.block_auto", host, detail={"n": k, "cc": cc, "net": net})
         return await HUB.fwb.state(host)
 
     @r.delete("/api/security/windows/block")

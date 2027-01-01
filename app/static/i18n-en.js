@@ -5803,5 +5803,18 @@ window.AIOPS_I18N_EN = {
 "100번 실패": "100 failures",
 "설정 전": "Not set up",
 "방화벽 꺼짐": "Firewall off",
-"24시간에 이만큼 실패한 주소를 FortiGate 목록에 30일 · VPN 접속에 성공한 적 있는 주소는 빼고": "Adds addresses with this many failures in 24 h to the FortiGate list for 30 days, except addresses that have connected"
+"24시간에 이만큼 실패한 주소를 FortiGate 목록에 30일 · VPN 접속에 성공한 적 있는 주소는 빼고": "Adds addresses with this many failures in 24 h to the FortiGate list for 30 days, except addresses that have connected",
+"켜기 전 미리보기": "Preview before enabling",
+"막혔을 주소": "Would be blocked",
+"줄었을 실패": "Failures avoided",
+"본인이 막혔을 수 있는 주소": "Possible self-lockouts",
+"이걸로 켜기": "Use this",
+"지금 설정": "Current setting",
+"한국 밖은 1번": "1 outside Korea",
+"이웃 주소 3개가 막히면 대역째 차단": "Block the whole range after 3 neighbours are blocked",
+"(해외만)": "(foreign only)",
+"자동 차단 미리보기": "Auto-block preview",
+"대역 자동": "Auto range",
+"24시간에 이만큼 틀린 외부 주소를 차단 — 처음 30일, 다시 오면 90일, 세 번째부터 계속 · 최근 30일에 로그인에 성공한 주소와 '내 접속'은 빼고": "Blocks external addresses after this many failures in 24 h: 30 days, then 90 days, then permanently. Addresses that logged in within 30 days or are marked as mine are excluded",
+"막힌 뒤 로그인에 성공한 주소 — 본인이라면 그때 못 들어왔을 것입니다": "Addresses that logged in after the block point — if this was you, you would have been locked out"
 };
