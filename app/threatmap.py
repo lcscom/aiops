@@ -170,9 +170,11 @@ class ThreatHub:
         from .threatresp import ThreatResponse
         self.own: set[str] = set()                           # 2.61.0 우리가 쓰는 공인 IP
         self._own_at = 0.0
+        from .winblock import WinBlock
         from .winsec import WinSec
         self.win = WinSec(self)
         self._win_loaded = False
+        self.fwb = WinBlock(self)                          # 2.76.0 포털의 차단을 Windows 서버가 가져감
         self.todo = SecTodo(self)                            # 2.71.0 지금 할 일
         self.resp = ThreatResponse(self, feed)               # 2.58.0 침해 의심·승인 차단·방화벽 피드
 

@@ -282,6 +282,42 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
             raise HTTPException(503, "잠시 후 다시 시도하세요") from None
         return Response(body, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
 
+    @r.get("/feed/winblock/{i}")
+    async def winblock_pull(i: str, request: Request):
+        """2.76.0 Windows 서버가 자기 차단 목록을 가져감(세션 없음 — 서버별 HMAC 서명)"""
+        t = None if is_external(request) else await HUB.fwb.pull(i, dict(request.query_params), client_ip(request))
+        if t is None:
+            raise HTTPException(404)
+        return Response(t, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+    @r.get("/api/security/windows/block")
+    async def winblock_state(host: str):
+        await _known_host(host)
+        return await HUB.fwb.state(host)
+
+    @r.post("/api/security/windows/block")
+    async def winblock_add(request: Request):
+        """{host, ips, days 1~365, force} — 로그인에 성공했거나 접속 중인 주소는 confirm 으로 돌려주고 force 일 때만"""
+        b = await _json(request)
+        host = str(b.get("host") or "")
+        await _known_host(host)
+        try:
+            days = max(1, min(365, int(b.get("days", 30))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "기간(일)은 숫자여야 합니다") from None
+        res = await HUB.fwb.add(host, _ips(b), days, str(b.get("note") or ""), who(request).get("user", ""), b.get("force") is True, client_ip(request))
+        await audit(request, "server.block", host, detail={"ips": res["added"][:100], "days": days, "force": b.get("force") is True})
+        return res
+
+    @r.delete("/api/security/windows/block")
+    async def winblock_del(request: Request):
+        b = await _json(request)
+        host = str(b.get("host") or "")
+        await _known_host(host)
+        gone = await HUB.fwb.remove(host, _ips(b))
+        await audit(request, "server.unblock", host, detail={"ips": gone[:100]})
+        return {"removed": gone, **await HUB.fwb.state(host)}
+
     @r.get("/api/security/threats/blocklist")
     async def blocklist(request: Request, hours: int = 24, min: int = 20, limit: int = 500, fmt: str = "json"):
         if fmt not in ("json", "txt", "csv", "fortigate"):

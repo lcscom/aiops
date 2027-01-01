@@ -2681,6 +2681,7 @@ AGENT_FILES = {"install-linux.sh": AGENT_DIR / "linux" / "install-agent.sh",
                "install-windows.ps1": AGENT_DIR / "windows" / "install-agent.ps1",
                "posture.ps1": AGENT_DIR / "windows" / "posture.ps1",
                "rdp-autoblock.ps1": AGENT_DIR / "windows" / "rdp-autoblock.ps1",
+               "ip-block.ps1": AGENT_DIR / "windows" / "ip-block.ps1",
                "uninstall-linux.sh": AGENT_DIR / "linux" / "uninstall-agent.sh"}
 
 
@@ -2814,15 +2815,33 @@ def _win_trust(srv: str) -> str:
             "Import-Certificate -FilePath \"$env:TEMP\\aiops.crt\" -CertStoreLocation Cert:\\LocalMachine\\Root")
 
 
+def _win_script(srv: str, name: str) -> tuple[str, str]:
+    """서버에서 실행할 스크립트를 받아 해시를 확인한 뒤 실행하는 명령의 앞부분"""
+    h = hashlib.sha256(AGENT_FILES[name].read_bytes()).hexdigest().upper()
+    k = "k" if srv.startswith("https") else ""
+    # 해시 확인이 어떤 이유로든 실패하면(명령 오류 포함) 실행하지 않도록 Stop 범위 안에서 — 사용자의 창 설정은 바꾸지 않음
+    return (f"& {{ $ErrorActionPreference='Stop'; $f=\"$env:TEMP\\{name}\"; curl.exe -fsS{k} --noproxy '*' '{srv}/agents/{name}' -o $f; if($LASTEXITCODE){{throw 'download failed'}}; "
+            f"$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($f))).Replace('-',''); if($h -ne '{h}'){{throw 'file hash mismatch'}}; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f ", h)
+
+
+@app.post("/api/agents/winblock")
+async def agent_winblock(request: Request):
+    """2.76.0 포털의 '차단'을 서버 방화벽에 적용하는 수신 프로그램 설치 명령(서버별 비밀 값 — 이 응답에서만 표시)"""
+    b = await request.json()
+    host = str(b.get("host") or "")
+    if host not in {h["host"] for h in (await ENGINE.threats.win.overview())["hosts"] if h["os"] == "windows"} or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", host):
+        raise HTTPException(404, "로그를 받은 적 있는 Windows 서버가 아닙니다")
+    srv = _server_url(request)
+    i, key = await ENGINE.threats.fwb.enroll(host, who(request).get("user", ""))
+    await audit(request, "agent.winblock", host)
+    return {"host": host, "server": srv, "install": _win_script(srv, "ip-block.ps1")[0] + f"-Install -For '{host}' -Server '{srv}' -Id '{i}' -Key '{key}' }}"}
+
+
 @app.get("/api/agents/autoblock")
 async def agent_autoblock(request: Request):
     """2.69.0 Windows 로그인 실패 IP 자동 차단 설치 명령 — 받은 파일의 해시를 확인한 뒤 실행. 포털은 명령만 보여 줌"""
     srv = _server_url(request)
-    h = hashlib.sha256(AGENT_FILES["rdp-autoblock.ps1"].read_bytes()).hexdigest().upper()
-    k = "k" if srv.startswith("https") else ""
-    # 해시 확인이 어떤 이유로든 실패하면(명령 오류 포함) 실행하지 않도록 Stop 범위 안에서 — 사용자의 창 설정은 바꾸지 않음
-    get = (f"& {{ $ErrorActionPreference='Stop'; $f=\"$env:TEMP\\rdp-autoblock.ps1\"; curl.exe -fsS{k} --noproxy '*' '{srv}/agents/rdp-autoblock.ps1' -o $f; if($LASTEXITCODE){{throw 'download failed'}}; "
-           f"$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($f))).Replace('-',''); if($h -ne '{h}'){{throw 'file hash mismatch'}}; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f ")
+    get, h = _win_script(srv, "rdp-autoblock.ps1")
     return {"install": get + "-Install }", "sha256": h, "server": srv}
 
 

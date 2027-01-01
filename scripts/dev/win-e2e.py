@@ -231,6 +231,56 @@ def raw_events():
     ok(x["q"] > 0, "본인 로그인 조회식이 실제로 동작")
 
 
+def portalblock():
+    """화면의 '차단' → 서버가 가져가 실제 방화벽에 적용"""
+    print("\n== 포털에서 누른 차단")
+    a, b, d = "185.220.101.5", "45.155.205.7", r"C:\ProgramData\aiops-ipblock"
+    s = f"& '{d}\\ip-block.ps1'"
+    rules = lambda: {i for x in (lambda r: [r] if isinstance(r, dict) else r or [])(pj("@(Get-NetFirewallRule -Name 'AIOps-PortalBlock-*' -EA 0 | % { @{a=\"$($_.Action)\";d=\"$($_.Direction)\";e=\"$($_.Enabled)\";ip=@(($_ | Get-NetFirewallAddressFilter).RemoteAddress)} })"))
+                     if x["a"] == "Block" and x["d"] == "Inbound" and x["e"] == "True" for i in ([x["ip"]] if isinstance(x["ip"], str) else x["ip"])}   # noqa: E731
+    st = lambda: api("GET", f"/api/security/windows/block?host={HOST}")   # noqa: E731
+    ps("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True")
+    r = api("POST", "/api/security/windows/block", {"host": HOST, "ips": [a, "10.0.0.1"], "days": 7})
+    ok(r["added"] == [a] and "10.0.0.1" in r["skipped"] and r["agent"] == "none", "설치 전에도 차단 목록에 담김 · 내부 주소 거절", str(r))
+    c = api("POST", "/api/agents/winblock", {"host": HOST})["install"]
+    rc, o = ps(c.replace(f"-For '{HOST}'", "-For 'other-server'"))
+    ok(rc != 0 and not Path(d).exists(), "다른 서버용 명령은 설치되지 않음", o[-400:])
+    rc, o = ps(re.sub(r"-Key '[^']+'", "-Key 'aiops_blk_" + "x" * 43 + "'", c))
+    ok(rc != 0 and not rules() and not pj("@(Get-ScheduledTask 'AIOps PortalBlock' -EA 0).Count"), "비밀 값이 틀리면 설치를 멈춤", o[-400:])
+    t0 = time.time()
+    rc, o = ps(c, 200, True)
+    ok(rc == 0 and "설치했습니다" in o and "동작 중" in o, "설치")
+    ok(bool(wait(lambda: rules() == {a}, 40)), "미리 담은 차단이 실제 방화벽 규칙에", str(rules()))
+    ok(bool(wait(lambda: (x := st())["agent"] == "ok" and x["items"][0]["st"] == "on", 30)), "화면에 '차단됨'", str(st()))
+    t0 = time.time()
+    api("POST", "/api/security/windows/block", {"host": HOST, "ips": [b], "days": 1})
+    ok(bool(wait(lambda: {x["ip"]: x["st"] for x in st()["items"]} == {a: "on", b: "on"}, 40)) and rules() == {a, b}, f"버튼을 누른 뒤 적용까지 {time.time() - t0:.0f}초", f"{st()} {rules()}")
+    api("DELETE", "/api/security/windows/block", {"host": HOST, "ips": [a]})
+    ok(bool(wait(lambda: rules() == {b}, 40)), "해제", str(rules()))
+    ps("Get-NetFirewallRule -Name 'AIOps-PortalBlock-0' | Remove-NetFirewallRule")
+    ok(bool(wait(lambda: rules() == {b}, 40)), "누가 규칙을 지워도 다시 넣음", str(rules()))
+    ps("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False")
+    ok(bool(wait(lambda: st()["agent"] == "off" and st()["items"][0]["st"] == "off", 40)), "방화벽이 꺼지면 '안 막힘'으로 표시", str(st()))
+    ps("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True")
+    many = [f"45.{i // 250 + 10}.{i % 250 + 1}.9" for i in range(1100)]
+    api("POST", "/api/security/windows/block", {"host": HOST, "ips": many, "days": 1})
+    ok(bool(wait(lambda: len(rules()) == 1101 and "Any" not in rules(), 60)), "1,100개 한꺼번에", str(len(rules())))
+    api("DELETE", "/api/security/windows/block", {"host": HOST, "ips": [*many, b]})
+    ok(bool(wait(lambda: not rules(), 60)), "모두 풀면 규칙이 남지 않음(모든 주소 차단으로 바뀌지 않음)", str(len(rules())))
+    api("POST", "/api/security/windows/block", {"host": HOST, "ips": [a], "days": 1})
+    wait(lambda: rules() == {a}, 40)
+    ps(s + " -Clear; Start-Sleep 12")
+    ok(not rules(), "-Clear 로 모두 풀고 멈춤")
+    ps(s + " -Resume")
+    ok(bool(wait(lambda: rules() == {a}, 40)), "-Resume 으로 다시 적용")
+    print(Path(d, "ipblock.log").read_text(encoding="utf-8-sig")[-1500:])
+    time.sleep(8)
+    x = api("GET", f"/api/security/windows/host?host={HOST}&hours=24")
+    ok(not [p for p in x["ps"] if p["sev"] == "error"] and "aiops_blk_" not in re.sub(r"aiops_\(가림\)", "", str(x)), "우리 스크립트 오탐·비밀 값 노출 없음", str([p["msg"][:200] for p in x["ps"] if p["sev"] == "error"]))
+    ps(s + " -Uninstall")
+    ok(not rules() and not Path(d).exists() and not pj("@(Get-ScheduledTask 'AIOps PortalBlock' -EA 0).Count"), "제거하면 남지 않음")
+
+
 def rdp():
     """진짜 원격 데스크톱 접속(실패·성공·끊김·재접속)이 남기는 이벤트로 '본인 판정'과 차단을 확인 — NLA 켬·끔 둘 다.
     자기 주소는 차단하지 않으므로, 접속을 끝낸 뒤 그 주소를 서버에서 떼어 '남의 주소'로 만든 다음 판정을 본다"""
@@ -313,7 +363,7 @@ P = server()
 HOST = ""
 try:
     ok(bool(wait(lambda: urllib.request.urlopen(BASE + "/readyz", context=CTX, timeout=5).status == 200, 120, 2)), "AIOps 서버 시작")
-    for f in (lambda: globals().__setitem__("HOST", agent()), raw_events, triage, firewall, autoblock, rdp):
+    for f in (lambda: globals().__setitem__("HOST", agent()), raw_events, triage, firewall, portalblock, autoblock, rdp):
         try:
             f()
         except Exception as e:  # noqa: BLE001

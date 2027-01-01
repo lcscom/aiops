@@ -36,7 +36,8 @@
     if (st.host !== "*" && !o.hosts.some(h => h.host === st.host)) st.host = (o.hosts[0] || {}).host || "";
     let d = null, fl = null; if (st.host === "*") try { fl = await A.api("GET", "/api/security/servers/fleet", undefined, {background: true}); } catch (e) { A.fail("전체 비교", e); }
     if (st.host && st.host !== "*") try { d = await A.api("GET", `/api/security/windows/host?host=${encodeURIComponent(st.host)}&hours=${st.hours}`, undefined, {background: true}); } catch (e) { A.fail("서버 상세", e); }
-    st.d = d;
+    st.d = d; clearTimeout(st.poll);
+    if (d && d.fwb && (d.fwb.agent === "wait" || d.fwb.agent === "ok" && d.fwb.items.some(x => x.st === "wait"))) st.poll = setTimeout(() => { if (st.host === d.host && box.offsetParent && !document.hidden && !$(".modal")) loadWin(); }, 6000);      // 적용될 때까지 상태를 따라감
     const miss = o.public_vms, tops = $$(".tm-scroll", box).map(x => x.scrollTop);
     box.innerHTML = `${miss.length ? card(`공인 IP 를 쓰는데 로그가 오지 않는 VM ${miss.length}대`, `<p class="small">로그인·침입 여부는 <b>VM 안의 로그</b>에만 있습니다. 설치 명령을 그 VM 에서 한 번 실행하세요. Windows 는 최근 7일 기록부터, Linux 는 설치한 뒤의 기록부터 보입니다.</p>
         ${table(["VM", "공인 IP", "운영체제", ""], miss.map(v => `<tr><td><b>${esc(v.vm)}</b></td><td><code>${esc(v.ips.join(", "))}</code></td><td>${esc(v.os)}</td><td><button class="btn-sm solid" data-inst="${esc(v.vm)}" data-os="${v.windows ? "windows" : "linux"}">설치 명령</button></td></tr>`), "")}`) : ""}
@@ -88,7 +89,7 @@
       <p class="sd-acts"><button class="btn-sm" data-wact="triage">침입 확인 명령</button> <button class="btn-sm" data-wact="changes">설정 변경 이력</button> <button class="btn-sm" data-wact="html">보고서(HTML)</button> <button class="btn-sm" data-wact="csv">시간순 기록(CSV)</button></p>
       ${d.exposed.accounts.length || d.exposed.misread.length ? `<div class="sd-risks sd-exp"><div class="bad"><span class="sd-sev bad">노출</span><div><b>공격자가 실제 계정 이름을 알고 있습니다${d.exposed.accounts.length ? ` — ${d.exposed.accounts.map(x => `${esc(x.user)}(공격 IP ${x.ips}개)`).join(", ")}` : ""}</b>
         <small>${d.exposed.misread.length ? `'${d.exposed.misread.map(x => esc(x.user)).join("', '")}' 처럼 글자 모양만 비슷한 이름도 시도했습니다. 원격 데스크톱 로그인 화면에 보이는 계정 목록을 자동으로 읽어 간 흔적일 수 있습니다. ` : ""}${lx ? "비밀번호 로그인을 켜 두었다면 남은 방어는 비밀번호뿐입니다. SSH 키 로그인으로 바꾸고 비밀번호를 끄세요." : `남은 방어는 비밀번호뿐입니다. ① 원격 데스크톱 포트를 VPN·허용 IP 로만 열기(포트 번호를 바꾼 것만으로는 막히지 않음) ② 네트워크 수준 인증(NLA) 켜기 ③ 계정 이름 바꾸기 순서로 막으세요.`}</small></div></div></div>` : ""}
-      ${d.direct && d.attackers.some(a => a.ext) ? `<p class="tm-geo-warn"><b>이 서버는 공인 IP(${esc(d.ip)})가 직접 붙어 있습니다.</b> FortiGate 를 거치지 않으므로 '차단 승인'을 해도 이 서버로 오는 공격은 막히지 않습니다. ${lx ? "아래 점검의 명령으로 서버에서 직접 막으세요." : 'Windows 방화벽에서 원격 데스크톱 허용 주소를 제한하세요. <button class="btn-sm" data-wfw>방법 보기</button>'}</p>` : ""}
+      ${d.direct && d.attackers.some(a => a.ext) ? `<p class="tm-geo-warn"><b>이 서버는 공인 IP(${esc(d.ip)})가 직접 붙어 있습니다.</b> ${lx ? "FortiGate 를 거치지 않으므로 '차단 승인'을 해도 이 서버로 오는 공격은 막히지 않습니다." : "FortiGate 를 거치지 않으므로 FortiGate 에서 막아도 이 서버에는 듣지 않습니다. 아래 표의 <b>차단</b>은 이 서버의 Windows 방화벽에 적용됩니다."} ${lx ? "아래 점검의 명령으로 서버에서 직접 막으세요." : '가장 확실한 방법은 원격 데스크톱 허용 주소를 제한하는 것입니다. <button class="btn-sm" data-wfw>방법 보기</button>'}</p>` : ""}
       ${!lx && d.attackers.some(a => a.ext && !a.ok) ? `<p class="sd-abk ${d.autoblock.n ? "on" : ""}">${d.autoblock.n ? `<b>자동 차단 동작</b> 이 서버가 스스로 막은 주소 ${n(d.autoblock.n)}개 · 마지막 ${tm(d.autoblock.last)}` : "<b>3번 실패한 IP 를 서버가 스스로 차단하게 할 수 있습니다.</b>"} <button class="btn-sm" data-wab>${d.autoblock.n ? "관리 명령" : "자동 차단 설치"}</button></p>` : ""}
       ${lx ? sshRisks(d) : posture(d)}
       <div class="sd-tiles">${tile(`지금 접속 중(${lx ? "SSH" : "RDP"})`, n(d.open.length), d.open.some(o => o.ext) ? "warn" : "", d.open.map(o => esc(o.user)).join(", "))}${tile("외부 로그인 성공", n(ext.length), ext.length ? "warn" : "", ext[0] ? `마지막 ${tm(ext[0].ts)}` : "")}${tile("로그인 실패(24시간)", n(h.fail24), h.fail24 > 100 ? "bad" : "", `공격 IP ${n(h.ips24)}개`)}
@@ -96,9 +97,10 @@
       ${mapCard(d)}
       ${card(`시간별 로그인 시도 <small>${esc(d.host)}</small>`, bars(d.series, d.from, d.hours))}
       ${card("누가 들어왔나", `${d.open.length ? `<p class="small">접속 중: ${d.open.map(o => `<b>${esc(o.user)}</b> ${esc(o.ip || "콘솔")}${o.own ? `(${esc(o.own)})` : ""} ${tm(o.since)}부터`).join(" · ")}</p>` : ""}${sessions(d)}`)}
-      <div class="sd-two">${card("누가 공격했나", table(["공격 주소", "실패", "시도한 계정", "마지막", "결과"], d.attackers.map(a => `<tr class="${a.ok && a.ext && a.n >= 3 ? "sd-hot" : ""}"><td>${addr(a)}</td><td><b>${n(a.n)}</b></td><td class="small wrap">${a.users.slice(0, 5).map(user).join(", ") || "-"}${a.nusers > 5 ? ` 외 ${a.nusers - 5}` : ""}</td><td class="small">${tm(a.last)}</td><td>${a.ok && a.ext ? (a.mine ? `내 접속 <button class="btn-sm" data-wmine="${esc(a.ip)}" data-on="0">취소</button>` : `<b class="bad">성공함</b>${A.can("settings") ? ` <button class="btn-sm" data-wmine="${esc(a.ip)}" data-on="1">내 접속</button>` : ""}`) : a.auto ? `<b class="sd-auto">자동 차단됨</b><small class="tm-pt">${tm(a.auto)}</small>` : a.blocked ? "차단 승인됨" : a.ext && A.can("settings") && !d.direct ? `<button class="btn-sm" data-wblk="${esc(a.ip)}">차단 승인</button>` : "실패만"}</td></tr>`), "로그인 실패 없음") + (A.can("settings") && !d.direct && d.attackers.some(a => a.ext && !a.ok && !a.blocked && a.n >= 10) ? `<p><button class="btn-sm solid" data-wall>10번 이상 실패한 외부 IP ${d.attackers.filter(a => a.ext && !a.ok && !a.blocked && a.n >= 10).length}개 모두 차단 승인</button> <span class="small muted">로그인에 성공한 주소는 뺌 · ${d.direct ? "이 서버에는 적용되지 않고 FortiGate 뒤의 다른 장비만 보호" : "방화벽은 피드를 읽을 때 적용"}</span></p>` : ""))}
+      <div class="sd-two">${card("누가 공격했나", table(["공격 주소", "실패", "시도한 계정", "마지막", "결과"], d.attackers.map(a => `<tr class="${a.ok && a.ext && a.n >= 3 ? "sd-hot" : ""}"><td>${addr(a)}</td><td><b>${n(a.n)}</b></td><td class="small wrap">${a.users.slice(0, 5).map(user).join(", ") || "-"}${a.nusers > 5 ? ` 외 ${a.nusers - 5}` : ""}</td><td class="small">${tm(a.last)}</td><td>${blocked(d, a.ip) || ""}${blocked(d, a.ip) ? "" : a.ok && a.ext ? (a.mine ? `내 접속 <button class="btn-sm" data-wmine="${esc(a.ip)}" data-on="0">취소</button>` : `<b class="bad">성공함</b>${A.can("settings") ? ` <button class="btn-sm" data-wmine="${esc(a.ip)}" data-on="1">내 접속</button>${d.fwb ? ` <button class="btn-sm danger" data-wban="${esc(a.ip)}">차단</button>` : ""}` : ""}`) : a.auto ? `<b class="sd-auto">자동 차단됨</b><small class="tm-pt">${tm(a.auto)}</small>` : d.fwb && a.ext && A.can("settings") ? `<button class="btn-sm" data-wban="${esc(a.ip)}">차단</button>${a.blocked ? '<small class="tm-pt">FortiGate 목록에 있음</small>' : ""}` : a.blocked ? "차단 승인됨" : a.ext && A.can("settings") && !d.direct ? `<button class="btn-sm" data-wblk="${esc(a.ip)}">차단 승인</button>` : "실패만"}</td></tr>`), "로그인 실패 없음") + bulk(d) + (A.can("settings") && !d.fwb && !d.direct && d.attackers.some(a => a.ext && !a.ok && !a.blocked && a.n >= 10) ? `<p><button class="btn-sm solid" data-wall>10번 이상 실패한 외부 IP ${d.attackers.filter(a => a.ext && !a.ok && !a.blocked && a.n >= 10).length}개 모두 차단 승인</button> <span class="small muted">로그인에 성공한 주소는 뺌 · ${d.direct ? "이 서버에는 적용되지 않고 FortiGate 뒤의 다른 장비만 보호" : "방화벽은 피드를 읽을 때 적용"}</span></p>` : ""))}
       ${card(lx ? "계정·권한·관리자 명령" : "계정·서비스·보안 변경", table(["시각", "내용", "작업자", ""], d.events.map(r => `<tr class="${r.sev === "critical" ? "sd-hot" : ""}"><td>${tm(r.ts)}</td><td class="wrap">${esc(r.msg)}</td><td>${esc(r.user || "-")}</td><td>${sev(r.sev)}</td></tr>`), "이 기간 변경 없음") + (d.ps.length ? `<details class="tm-items"><summary>PowerShell 기록 ${d.ps.length}건${d.ps.some(r => ["critical", "error"].includes(r.sev)) ? ' · <b class="bad">위험 명령 포함</b>' : ""}</summary>${table(["시각", "내용", ""], d.ps.map(r => `<tr><td>${tm(r.ts)}</td><td class="wrap small">${esc(r.msg)}</td><td>${sev(r.sev)}</td></tr>`), "")}</details>` : ""))}
       </div>
+      ${banCard(d)}
       ${card("방화벽·IPS 가 본 이 서버", fw ? `${fwout.length ? `<p class="tm-geo-warn">이 서버에서 밖으로 나가는 통신이 탐지됐습니다: ${fwout.slice(0, 3).map(r => esc(r.ip)).join(", ")}</p>` : ""}${table(["상대", "방향", "차단", "통과", "포트", "서명"], fw.remotes.map(r => `<tr><td><code>${esc(r.ip)}</code> <small>${esc(cname(r.cc))}</small></td><td>${r.dir === "out" ? '<b class="bad">나감</b>' : "들어옴"}</td><td>${n(r.block)}</td><td class="${r.alert ? "bad" : ""}">${n(r.alert)}</td><td class="small">${esc(r.ports.slice(0, 6).join(", "))}</td><td class="small wrap">${esc(r.sig || "")}</td></tr>`), "차단·탐지 기록 없음")}` : '<p class="muted small">에이전트의 컴퓨터 이름과 같은 VM 을 vCenter 에서 찾지 못해 방화벽 기록과 연결하지 못했습니다.</p>')}
       <details class="tm-cfg"><summary><b>수신 중인 로그</b> <span class="small muted">${Object.keys(d.channels).length}종 · 마지막 ${ago(d.last)}</span></summary><p class="small">${Object.entries(d.channels).map(([k, v]) => `${esc(k)} ${n(v)}`).join(" · ") || "서버 재시작 뒤 아직 없음"}</p>
         ${d.users.length ? `<p class="small"><b>많이 시도된 계정</b> ${d.users.map(u => esc(u[0])).join(", ")} — 실제로 있는 이름이면 바꾸거나 원격 로그인을 막으세요.</p>` : ""}</details>`;
@@ -143,7 +145,7 @@
     const L = d.sessions;
     return `<div class="tm-scroll"><table class="tm-t sd-ses"><thead><tr><th>들어온 때</th><th>계정</th><th>주소</th><th>방식</th><th>머문 시간</th><th>그동안 바뀐 것</th><th></th></tr></thead><tbody>${L.map(x => {
       const k = `${x.ts}|${x.user}|${x.ip}`, on = st.ses === k, worst = x.changes.some(c => ["critical", "error"].includes(c.sev));
-      return `<tr class="${x.sev === "critical" && !x.mine ? "sd-hot" : ""}"><td>${tm(x.ts)}</td><td>${user(x.user)}</td><td>${x.ip ? addr(x) : '<span class="muted">콘솔·로컬</span>'}${x.mine ? '<small class="tm-pt">내 접속</small>' : ""}</td><td class="small wrap">${esc(x.msg)}</td><td class="small">${x.end ? `${dur(x.end - x.ts)}<small class="tm-pt">${tm(x.end)} ${esc(x.end_msg)}</small>` : x.open ? `<b class="warn">접속 중</b><small class="tm-pt">${dur(Date.now() / 1000 - x.ts)}째</small>` : '<span class="muted">끝난 기록 없음</span>'}</td>
+      return `<tr class="${x.sev === "critical" && !x.mine ? "sd-hot" : ""}"><td>${tm(x.ts)}</td><td>${user(x.user)}</td><td>${x.ip ? addr(x) : '<span class="muted">콘솔·로컬</span>'}${x.mine ? '<small class="tm-pt">내 접속</small>' : ""}</td><td class="small wrap">${esc(x.msg)}${d.fwb && x.ext && !x.mine && A.can("settings") ? `<div>${blocked(d, x.ip) || `<button class="btn-sm danger" data-wban="${esc(x.ip)}">차단</button>`}</div>` : ""}</td><td class="small">${x.end ? `${dur(x.end - x.ts)}<small class="tm-pt">${tm(x.end)} ${esc(x.end_msg)}</small>` : x.open ? `<b class="warn">접속 중</b><small class="tm-pt">${dur(Date.now() / 1000 - x.ts)}째</small>` : '<span class="muted">끝난 기록 없음</span>'}</td>
         <td>${x.nchg ? `<button class="btn-sm" data-wses="${esc(k)}" aria-expanded="${on}"><span class="${worst ? "bad" : ""}">${n(x.nchg)}건</span> ${on ? "접기" : "보기"}</button>` : x.end || x.open ? "없음" : "-"}</td><td>${sev(x.mine && x.sev !== "info" ? "info" : x.sev)}</td></tr>${on ? `<tr class="sd-sub"><td colspan="7"><ul>${x.changes.map(c => `<li><span>${tm(c.ts)}</span>${sev(c.sev)}<span class="wrap">${esc(c.msg)}${c.user ? ` <small class="muted">작업자 ${esc(c.user)}</small>` : ""}</span></li>`).join("")}</ul>${x.nchg > x.changes.length ? `<small class="muted">외 ${n(x.nchg - x.changes.length)}건</small>` : ""}<small class="muted">같은 시간에 일어난 일입니다. 이 사람이 했다는 뜻은 아닙니다.</small></td></tr>` : ""}`; }).join("") || '<tr><td colspan="7" class="muted">이 기간 로그인 기록 없음</td></tr>'}</tbody></table></div>`;
   }
   function lxPosture(d) {
@@ -171,6 +173,57 @@
       ${R.length ? risks(R, "서버의 관리자 PowerShell 에서") : '<p class="muted">읽은 설정에서 문제를 찾지 못했습니다.</p>'}
       <div class="sd-kv"><span>방화벽<b>${Object.entries(p.fw).map(([k, v]) => `${esc(k)} ${v ? "켜짐" : '<em class="bad">꺼짐</em>'}`).join(" · ") || "확인 못 함"}</b></span><span>원격 데스크톱<b>${r ? r.on ? `포트 ${r.port} · NLA ${r.nla ? "켜짐" : '<em class="bad">꺼짐</em>'}` : "꺼짐" : "확인 못 함"}</b></span><span>인터넷에서 닿는 포트<b>${ports}</b></span><span>자동 차단<b>${{on: "동작 중", trial: "시험 중", off: "멈춤", none: "없음"}[p.autoblock] || "없음"}</b></span><span>백신<b>${p.av ? p.av.rt ? "실시간 보호 켜짐" : '<em class="bad">실시간 보호 꺼짐</em>' : "확인 못 함"}</b></span><span>마지막 업데이트<b>${esc(p.patch || "확인 못 함")}</b></span><span>관리자<b>${esc(p.admins.map(x => x.split("\\").pop()).join(", ") || "확인 못 함")}</b></span><span>켜진 계정<b>${esc(p.users.map(u => u.name).join(", ") || "확인 못 함")}</b></span></div>
       <p class="small ${old ? "bad" : "muted"}">${esc(p.os.name || "")} · ${ago(d.posture_ts)} 확인${old ? " — 점검이 멈춘 것 같습니다. 예약 작업 'AIOps Posture' 를 확인하세요" : " · 1시간마다"} · 닿는 포트는 이 서버의 방화벽 규칙으로 계산한 값이며 앞단 장비의 차단은 반영하지 않습니다</p>`);
+  }
+  // 2.76.0 이 서버의 Windows 방화벽에서 차단 — 서버가 목록을 가져가 스스로 적용
+  const ST = {on: '<b class="sd-auto">차단됨</b>', wait: '<b class="warn">적용 중</b>', hold: '<b class="warn">접속 중이라 미룸</b>', off: '<b class="bad">방화벽이 꺼져 안 막힘</b>'};
+  const stOf = (d, x) => ["none", "wait"].includes(d.fwb.agent) ? '<b class="bad">서버 설정 필요</b>' : d.fwb.agent === "dead" ? '<b class="bad">서버 응답 없음</b>' : ST[x.st];
+  function blocked(d, ip) {
+    const x = d.fwb && d.fwb.items.find(i => i.ip === ip);
+    return x ? `${stOf(d, x)}${A.can("settings") ? ` <button class="btn-sm" data-wunban="${esc(ip)}">해제</button>` : ""}` : "";
+  }
+  const bulkIps = d => d.attackers.filter(a => a.ext && !a.ok && !a.mine && a.n >= 10 && !d.fwb.items.some(i => i.ip === a.ip)).map(a => a.ip);
+  const bulk = d => { const k = d.fwb && A.can("settings") ? bulkIps(d).length : 0; return k ? `<p><button class="btn-sm solid" data-wbanall>10번 이상 실패한 외부 IP ${k}개 모두 차단</button> <span class="small muted">로그인에 성공한 주소는 뺌</span></p>` : ""; };
+  function banCard(d) {
+    const f = d.fwb; if (!f) return "";
+    const msg = {none: "이 서버는 아직 포털의 차단을 받지 않습니다. 서버에서 명령을 한 번 실행하면 그다음부터 버튼만으로 막힙니다.", wait: "설치 명령을 만들었지만 서버가 아직 연결하지 않았습니다.",
+      dead: `서버의 차단 프로그램이 ${f.last ? ago(f.last) : ""}부터 응답하지 않습니다. 이미 넣은 차단은 유지되지만 새 차단·해제는 적용되지 않습니다.`, off: `<b>Windows 방화벽이 꺼져 있어(${esc(f.off)}) 차단이 듣지 않습니다.</b> 노출 점검의 '고치는 명령'으로 켜세요.`, ok: `연결됨 · ${ago(f.last)} 확인`}[f.agent];
+    return card(`이 서버에서 차단한 주소 <small>${n(f.items.length)}</small>`, `<p class="small ${f.agent === "ok" ? "muted" : "bad"}">${msg}${f.agent !== "ok" && f.agent !== "off" && A.can("settings") ? ' <button class="btn-sm solid" data-wbanset>서버 설정 명령</button>' : ""}</p>
+      ${table(["주소", "상태", "풀리는 때", "차단한 사람", ""], f.items.map(x => `<tr><td><button class="tm-ip" data-wip="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${stOf(d, x)}</td><td class="small">${tm(x.expires)}</td><td class="small">${esc(x.by || "-")}<small class="tm-pt">${tm(x.added)}</small></td><td>${A.can("settings") ? `<button class="btn-sm" data-wunban="${esc(x.ip)}">해제</button>` : ""}</td></tr>`), "차단한 주소 없음")}`);
+  }
+  async function ban(ips) {
+    const d = st.d, host = st.host; let f = null; try { f = await A.api("GET", "/api/security/feed"); } catch (_e) { /* 조회 실패면 FortiGate 선택을 빼고 진행 */ }
+    const last = f && f.pulls[0], fg = !f ? "" : f.config.enabled && last ? `FortiGate(${last.ip})가 ${ago(last.ts)} 목록을 읽어 갔습니다` : f.config.enabled && f.has_token ? "아직 FortiGate 가 목록을 읽어 간 적이 없습니다. 차단 뒤 나오는 설정을 FortiGate 에 한 번 넣으세요" : "아직 연결 전입니다. 차단 뒤 나오는 설정을 FortiGate 에 한 번 넣으세요";
+    const v = await A.modal({title: ips.length === 1 ? `${ips[0]} 차단` : `${ips.length}개 주소 차단`, ok: "차단", danger: true, html: `<p class="modal-text"><b>${esc(host)}</b> 의 Windows 방화벽에서 ${ips.length === 1 ? "이 주소" : "이 주소들"}가 들어오는 접속을 모두 막습니다. ${["ok", "off"].includes(d.fwb.agent) ? "10초 안팎으로 적용됩니다." : "이 서버는 처음이라, 다음 화면의 명령을 서버에서 한 번 실행해야 적용됩니다."}</p>`,
+      fields: [{id: "days", label: "기간", type: "select", value: "30", options: [["1", "1일"], ["7", "7일"], ["30", "30일"], ["90", "90일"], ["365", "1년"]]}, ...(f ? [{id: "fg", label: "FortiGate 에서도 차단", type: "checkbox", value: !d.direct, hint: fg + (d.direct ? " · 이 서버는 FortiGate 를 거치지 않아 다른 장비만 보호합니다" : "")}] : [])]});
+    if (!v) return;
+    const body = {host, ips, days: +v.days}; let r;
+    try {
+      r = await A.api("POST", "/api/security/windows/block", body);
+      const c = Object.entries(r.confirm);
+      if (c.length) {
+        const y = await A.modal({title: "본인 주소가 아닌지 확인하세요", ok: "그래도 차단", danger: true, html: `<p class="tm-geo-warn"><b>본인이 쓰는 주소를 막으면 원격 접속이 끊기고 다시 들어올 수 없습니다.</b> 그때는 이 화면에서 해제하거나 vCenter 콘솔로 들어가 푸세요.</p>${table(["주소", "이유"], c.map(([ip, why]) => `<tr><td><code>${esc(ip)}</code></td><td>${esc(why)}</td></tr>`), "")}<p class="small">침입자라면 차단한 뒤 비밀번호도 바꾸세요. 이미 열린 세션은 서버에서 직접 끊어야 할 수 있습니다.</p>`});
+        if (y) { const r2 = await A.api("POST", "/api/security/windows/block", {...body, ips: c.map(x => x[0]), force: true}); r = {...r2, added: [...r.added, ...r2.added], skipped: {...r.skipped, ...r2.skipped}}; }
+      }
+      const sk = Object.entries(r.skipped); if (sk.length) A.fail(`${sk.length}개는 막지 않음`, new Error(`${sk[0][0]}: ${sk[0][1]}`));
+      if (!r.added.length) return loadWin();
+      let fgNew = false;
+      if (v.fg) {
+        const g = await A.api("POST", "/api/security/threats/block", {ips: r.added, days: +v.days, note: `서버 로그인 공격 — ${host}`}), gs = Object.entries(g.skipped);
+        if (gs.length) A.fail(`FortiGate 목록에서 ${gs.length}개 제외`, new Error(`${gs[0][0]}: ${gs[0][1]}`));
+        fgNew = !(f.config.enabled && last);
+      }
+      await loadWin();
+      if (!["ok", "off"].includes(r.agent)) await banSetup(); else if (r.agent === "off") A.fail("아직 막히지 않음", new Error("서버의 Windows 방화벽이 꺼져 있습니다")); else A.ok(`${r.added.length}개 차단`, "10초 안팎으로 서버 방화벽에 적용됩니다");
+      if (fgNew) window.AIOPS_GEOMAP.feed();
+    } catch (x) { A.fail("차단 실패", x); loadWin(); }
+  }
+  async function banSetup() {
+    let r; try { r = await A.api("POST", "/api/agents/winblock", {host: st.host}); } catch (e) { return A.fail("서버 설정 명령", e); }
+    const c = "powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\aiops-ipblock\\ip-block.ps1";
+    return A.modal({title: `차단 받기 설정 — ${st.host}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text"><b>${esc(st.host)}</b> 의 <b>관리자 PowerShell</b> 에 한 번만 붙여 넣으세요. 그다음부터는 이 화면의 차단·해제 버튼이 10초 안팎으로 그 서버의 Windows 방화벽에 적용됩니다.</p>
+      <pre class="tm-cli">${esc(r.install)}</pre>
+      <p class="small">· 서버가 10초마다 자기 차단 목록을 가져갑니다. 포털이 서버에 접속하거나 명령을 실행하지 않으며, 받을 수 있는 것은 차단할 IP 뿐입니다.<br>· 내부 대역은 막지 않으므로 잘못 막아도 내부망과 vCenter 콘솔로는 들어올 수 있습니다.<br>· 명령에는 이 서버 전용 비밀 값이 있어 지금만 보입니다. 다시 만들면 이전 것은 못 씁니다.</p>
+      <h5>관리</h5><pre class="tm-cli">${esc(`${c} -Status     # 상태\n${c} -Clear      # 급할 때: 차단을 모두 풀고 멈춤\n${c} -Uninstall  # 제거(규칙 포함)`)}</pre>`}).then(() => loadWin());
   }
   async function autoblock() {
     let r; try { r = await A.api("GET", "/api/agents/autoblock"); } catch (e) { return A.fail("자동 차단", e); }
@@ -226,6 +279,10 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
     w.addEventListener("click", async e => {
       const h = e.target.closest("[data-wh]"), t = e.target.closest("[data-wd]"), i = e.target.closest("[data-inst]"), b = e.target.closest("[data-wblk]"), mine = e.target.closest("[data-wmine]"), wall = e.target.closest("[data-wall]"); if (e.target.closest("[data-wfw]")) return fwHelp();
       if (e.target.closest("[data-wab]")) return autoblock();
+      const bn = e.target.closest("[data-wban]"); if (bn) return ban([bn.dataset.wban]);
+      if (e.target.closest("[data-wbanall]")) return ban(bulkIps(st.d));
+      if (e.target.closest("[data-wbanset]")) return banSetup();
+      const ub = e.target.closest("[data-wunban]"); if (ub) { try { await A.api("DELETE", "/api/security/windows/block", {host: st.host, ips: [ub.dataset.wunban]}); A.ok("차단 해제", st.d.fwb.agent === "ok" ? "10초 안팎으로 서버에서 풀립니다" : "서버가 연결되면 풀립니다"); } catch (x) { A.fail("해제 실패", x); } return loadWin(); }
       const wu = e.target.closest("[data-wuser]"); if (wu) return account(wu.dataset.wuser);
       const wc = e.target.closest("[data-wact]"); if (wc) return ({triage, changes})[wc.dataset.wact] ? ({triage, changes})[wc.dataset.wact]() : report(wc.dataset.wact);
       const wi = e.target.closest("[data-wip]"); if (wi) return window.AIOPS_GEOMAP.ip(wi.dataset.wip);

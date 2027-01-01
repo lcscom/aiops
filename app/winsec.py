@@ -106,8 +106,8 @@ def decode(ev: LogEvent) -> dict[str, Any] | None:
             r.update(auto=True, cls=g(2).split("$script:ClassName", 1)[-1][:120], sev="warning", why="")
         elif not m and re.match(r"\s*<#\s+\.SYNOPSIS\s+VCF AIops — ", g(2)):
             r.update(sev="info", title="AIOps 에이전트 스크립트")
-        elif re.match(r"\s*(& )?\{ \$ErrorActionPreference='Stop'; \$f=\"\$env:TEMP\\rdp-autoblock\.ps1\"; curl\.exe ", g(2)) and not r["hard"]:
-            r.update(sev="info", title="AIOps 자동 차단 설치 명령")
+        elif re.match(r"\s*(& )?\{ \$ErrorActionPreference='Stop'; \$f=\"\$env:TEMP\\(?:rdp-autoblock|ip-block)\.ps1\"; curl\.exe ", g(2)) and not r["hard"]:
+            r.update(sev="info", title="AIOps 차단 설치 명령")
         elif re.match(r"\s*\$ErrorActionPreference='Stop'; \$s='https?://[^']+'; \$f=Join-Path \$PWD 'install-agent\.ps1';", g(2)):
             r.update(sev="info", title="AIOps 에이전트 설치 명령")
         return r
@@ -118,7 +118,7 @@ def decode(ev: LogEvent) -> dict[str, Any] | None:
             return None
         if g(4) == "fluent-bit" and "\\fluent-bit\\bin\\fluent-bit.exe" in g(5):
             sev, title = "info", "AIOps 에이전트 서비스 등록"
-    if eid == 4698 and g(4) in ("\\AIOps Posture", "\\AIOps AutoBlock"):
+    if eid == 4698 and g(4) in ("\\AIOps Posture", "\\AIOps AutoBlock", "\\AIOps PortalBlock"):
         sev, title = "info", "AIOps 예약 작업 등록"
     det = {4720: g(0), 4722: g(0), 4725: g(0), 4726: g(0), 4728: f"{g(2)} ← {g(0) or g(1)}", 4732: f"{g(2)} ← {g(0) or g(1)}", 4756: f"{g(2)} ← {g(0) or g(1)}", 4740: g(0),
            7045: f"{g(0)} — {g(1)}", 4697: f"{g(4)} — {g(5)}", 4698: g(4)}.get(eid) or re.sub(r"^EventID=\d+ [^:]*: ", "", ev.message)[:220]
@@ -486,6 +486,7 @@ class WinSec:
 
     async def prune(self, now: float) -> None:
         self.watch.prune(now)
+        await self.hub.fwb.prune(now)
         await self.store.x("DELETE FROM win_change WHERE ts<?", (now - 180 * 86400,))
         await self.store.x("DELETE FROM win_posture WHERE ts<?", (now - KEEP_DAYS * 86400,))
         await self.store.x("DELETE FROM win_event WHERE ts<?", (now - KEEP_DAYS * 86400,))
@@ -655,5 +656,5 @@ class WinSec:
         for x in vip:                                    # NAT 앞(공인 IP)에서 막힌 것도 이 서버를 노린 것
             fw["remotes"] += (await self.hub.resp.host(x, min(hours, 168)))["remotes"]
         return {"host": host, "ip": " · ".join([ip, *vip]) if ip else "", "hours": hours, "from": h0 * 3600, "series": [[k * 3600, *v] for k, v in sorted(ser.items())], "attackers": atk, "users": us.most_common(15),
-                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "sessions": self._sessions(ev, h, now - hours * 3600), "posture": (lambda x: LP.view(x) if x and x.get("linux") else x)((self.posture.get(host.lower()) or (0, None))[1]), **(await self.linux(host) if h.get("os") == "linux" or osn == "linux" else await self.exposure(host, [a["user"] for a in exposed["accounts"]])), "os": osn, "autoblock": {"n": len(auto), "last": max(auto.values(), default=0)}, "map": await self._geo(host, h0, okip, blk, isauto), "direct": direct,
+                "logins": [r for r in ev if r["kind"] in ("login", "logoff")][:150], "events": [r for r in ev if r["kind"] not in ("login", "logoff", "powershell")], "ps": [r for r in ev if r["kind"] == "powershell"], "exposed": exposed, "sessions": self._sessions(ev, h, now - hours * 3600), "posture": (lambda x: LP.view(x) if x and x.get("linux") else x)((self.posture.get(host.lower()) or (0, None))[1]), **(await self.linux(host) if h.get("os") == "linux" or osn == "linux" else await self.exposure(host, [a["user"] for a in exposed["accounts"]])), "os": osn, "fwb": await self.hub.fwb.state(host) if osn == "windows" else None, "autoblock": {"n": len(auto), "last": max(auto.values(), default=0)}, "map": await self._geo(host, h0, okip, blk, isauto), "direct": direct,
                 "open": [{**o, **tag(o["ip"])} for o in (h.get("open") or {}).values()], "last": h.get("last") or 0, "channels": dict((h.get("chan") or Counter()).most_common(20)), "firewall": fw}
