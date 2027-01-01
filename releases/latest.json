@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.77.0",
- "created": "2027-01-01T11:24:26+0900",
- "sha256": "1940d2013163c705141e02f973c0709605d0c516f95a3ee34eccaae93bc482ff",
- "size": 67445855,
+ "version": "2.78.0",
+ "created": "2027-01-01T12:32:27+0900",
+ "sha256": "8305bc3f5d82354b652e70dcfedf0a9073f514c2275a90d52c65789375ce6894",
+ "size": 67461501,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.77.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.78.0.tgz.part00",
    "size": 26214400,
-   "sha256": "ddb4afc4ce743f2f2458441d14276aba1cbfcb488cfc55bbcebdb4ad58688c74"
+   "sha256": "fecfc25312ad8fd7404b17ea3f8618a70c0fe18bc7d091ddf106926801d71968"
   },
   {
-   "name": "vcf-aiops-patch-2.77.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.78.0.tgz.part01",
    "size": 26214400,
-   "sha256": "b341ef6b1b2a55478762e1e77f38c35db5f2b47c25edfbbadb5d4aefd6bb6d3f"
+   "sha256": "813d429d15da1e4ac3401da3ec28b9e6a19987749e215de14c65a121571fac31"
   },
   {
-   "name": "vcf-aiops-patch-2.77.0.tgz.part02",
-   "size": 15017055,
-   "sha256": "71e4a77215dec87c7d224f5780d69988c84029532a2ccff890ff2d8c703075fb"
+   "name": "vcf-aiops-patch-2.78.0.tgz.part02",
+   "size": 15032701,
+   "sha256": "f4993b02d811ad2eaae6c53d9bc13cc07b4f5fa38b9ab28b3872bdf29d22b21b"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.78.0",
+   "title": "차단과 VPN 을 잇는 10가지"
+  },
   {
    "version": "2.77.0",
    "title": "차단은 누르는 즉시·계속, FortiGate VPN 접속 현황"
@@ -99,10 +103,6 @@
   {
    "version": "2.60.0",
    "title": "외부 IP 사업자 판별(Cloudflare·AWS·Azure…)·NSX 포트 통계 HTTP 400 대응·포트 상세"
-  },
-  {
-   "version": "2.59.0",
-   "title": "FortiGate 로 관제 대시보드 전체 채우기·NSX 세그먼트/VPC VM 트래픽"
   }
  ]
 }
