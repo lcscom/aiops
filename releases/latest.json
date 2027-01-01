@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.75.0",
- "created": "2026-12-28T10:20:01+0900",
- "sha256": "c26e62b11b64ba5ceeb24eb9340cccc1bc8124a837e2bf80c06cc7b089bf3ff6",
- "size": 66665805,
+ "version": "2.76.0",
+ "created": "2027-01-01T10:57:46+0900",
+ "sha256": "2202eb202f4ab2453bccc7ee15876673f0566cf0b7935b3003fbe250fd2f24aa",
+ "size": 67435821,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.75.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.76.0.tgz.part00",
    "size": 26214400,
-   "sha256": "808be900d7a0d7f32423122a56868ba4314cc5224079d009a497175584c7c37d"
+   "sha256": "bab639a07b5230d4c56d1922fa1458056a36382106ae4844846d43a682bd48bc"
   },
   {
-   "name": "vcf-aiops-patch-2.75.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.76.0.tgz.part01",
    "size": 26214400,
-   "sha256": "77bfdff0535cc8e3b0008d19c2fb3ec0cef281c9ab16694f90383ef201e7d1a5"
+   "sha256": "c0e48f7eea3fd365f1b859fa7299152e8db52bfb90133d1109754929760a7e91"
   },
   {
-   "name": "vcf-aiops-patch-2.75.0.tgz.part02",
-   "size": 14237005,
-   "sha256": "aa803c08441860452bca971303dcb467405df661e83d8b653f55655e1cfb6e44"
+   "name": "vcf-aiops-patch-2.76.0.tgz.part02",
+   "size": 15007021,
+   "sha256": "9864f30340d4bfd328ea097d1a236523581921eba241cca68a6b4f6d1fbcf299"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.76.0",
+   "title": "화면에서 누르면 막히는 IP 차단(Windows 방화벽·FortiGate)"
+  },
   {
    "version": "2.75.0",
    "title": "여러 서버를 함께 보는 침입 관제 10가지"
@@ -99,10 +103,6 @@
   {
    "version": "2.58.0",
    "title": "사설 인증서 커넥터 해결·국가 DB 내장·침해 의심 판정·방화벽 차단 피드"
-  },
-  {
-   "version": "2.57.0",
-   "title": "GitHub 최신 버전을 관리자 화면에서 바로 설치"
   }
  ]
 }
