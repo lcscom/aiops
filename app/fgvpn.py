@@ -9,6 +9,8 @@ import re
 import time
 from typing import Any
 
+from .models import LogEvent
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fg_vpn(id INTEGER PRIMARY KEY AUTOINCREMENT, dev TEXT, user TEXT, ip TEXT, vip TEXT DEFAULT '', kind TEXT DEFAULT '', grp TEXT DEFAULT '', start REAL, end REAL DEFAULT 0,
   seen REAL DEFAULT 0, bytes REAL DEFAULT 0, reason TEXT DEFAULT '');
@@ -17,6 +19,7 @@ CREATE INDEX IF NOT EXISTS ix_fg_vpn_start ON fg_vpn(start);
 CREATE TABLE IF NOT EXISTS fg_vpn_fail(hr INTEGER, dev TEXT, user TEXT, ip TEXT, n INTEGER, last REAL, PRIMARY KEY(hr, dev, user, ip));
 """
 MERGE = 120
+IDLE_DAYS = 60
 KEEP_DAYS = 180
 LOST = -1             # 끝난 때를 모름
 
@@ -75,6 +78,7 @@ class FgVpn:
         self.fails: dict[tuple, list] = {}
         self.mfa: dict[tuple, bool] = {}
         self.src: dict[str, dict] = {}                    # 장비 → {api: 목록을 읽을 수 있나, why, ts}
+        self.new: list[tuple] = []                        # 이번에 시작을 알게 된 접속
         self.lock = asyncio.Lock()
 
     # ---------------------------------------------------------------- 로그
@@ -102,6 +106,28 @@ class FgVpn:
     async def _add(self, s: dict, start: float, end: float, seen: float) -> None:
         await self.store.x("INSERT INTO fg_vpn(dev,user,ip,vip,kind,grp,start,end,seen,bytes,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                            (s["dev"], s["user"], s["ip"], s["vip"], s["kind"], s["grp"], start, end, seen, s["bytes"], s.get("reason", "") if end else ""))
+
+        self.new.append((s, start))
+
+    async def _check(self, s: dict, start: float, now: float) -> None:
+        """2.78.0 방금 시작한 접속만 — 처음 보는 나라 · 오래 쉬던 계정 · 여러 곳에서 동시 접속"""
+        if now - start > 900:
+            return
+        old = await self.store.q("SELECT ip, start, end FROM fg_vpn WHERE dev=? AND user=? AND start<? ORDER BY start DESC LIMIT 2000", (s["dev"], s["user"], start - MERGE))
+        ev = LogEvent(source="fortigate", connector="fgvpn", host=s["dev"], message="")
+        tell = lambda sev, k, msg, every: self.hub.win._alert(ev, sev, "vpn-access", f"vpn-{k}|{s['dev']}|{s['user']}", f"VPN {msg}", every, fg_synthetic=1, srcip=s["ip"], user=s["user"])   # noqa: E731
+        t = self._tag(s["ip"])
+        at = f"{s['ip']}({' '.join(x for x in (t['cc'], t['own']) if x) or '위치 모름'})"
+        if old:
+            ccs = {c for r in old if (c := self._tag(r["ip"])["cc"]) and c != "LAN"}
+            if t["cc"] and t["cc"] != "LAN" and ccs and t["cc"] not in ccs:
+                tell("error", f"cc-{t['cc']}", f"계정 {s['user']}: 처음 보는 나라에서 접속 — {at}. 지금까지는 {', '.join(sorted(ccs)[:5])} 에서만 접속했습니다. 본인에게 확인하세요", 86400)
+            idle = (start - max(max(r["start"], r["end"]) for r in old)) / 86400
+            if idle >= IDLE_DAYS:
+                tell("warning", "idle", f"계정 {s['user']}: {int(idle)}일 만에 접속 — {at}. 퇴사·휴면 계정이 쓰인 것은 아닌지 확인하세요", 86400)
+        oth = [r["ip"] for r in await self.store.q("SELECT DISTINCT ip FROM fg_vpn WHERE dev=? AND user=? AND end=0 AND ip<>? ORDER BY ip", (s["dev"], s["user"], s["ip"]))]
+        if oth:
+            tell("warning", "multi", f"계정 {s['user']}: 여러 곳에서 동시에 접속 중 — {at}, {', '.join(oth[:3])}. 계정을 함께 쓰거나 비밀번호가 새어 나갔을 수 있습니다", 86400)
 
     async def _fill(self, r: dict, s: dict, seen: float) -> None:
         await self.store.x("UPDATE fg_vpn SET vip=CASE WHEN ?<>'' THEN ? ELSE vip END, grp=CASE WHEN grp='' THEN ? ELSE grp END, bytes=MAX(bytes,?), seen=MAX(seen,?) WHERE id=?", (s["vip"], s["vip"], s["grp"], s["bytes"], seen, r["id"]))
@@ -177,6 +203,93 @@ class FgVpn:
                 if (r["dev"], r["kind"][:3]) not in live:                   # 로그만 오는 장비에서 하루 넘게 소식이 없으면 접속 중이라고 하지 않음
                     await self.store.x("UPDATE fg_vpn SET end=? WHERE id=?", (LOST, r["id"]))
 
+            new, self.new = self.new, []
+            for s, start in new:
+                await self._check(s, start, now)
+
+    # ---------------------------------------------------------------- VPN ↔ 서버 로그인
+    async def _own(self, logins: list[dict]) -> list[tuple[dict, dict]]:
+        """내부 주소로 들어온 서버 로그인 → 그때 그 주소를 쓰던 VPN 접속 하나"""
+        by: dict[str, list] = {}
+        if logins:
+            for r in await self.store.q("SELECT id, user, ip, vip, start, end, seen FROM fg_vpn WHERE vip<>'' AND start<? AND (end<=0 OR end>?) ORDER BY start DESC", (max(r["ts"] for r in logins) + 60, min(r["ts"] for r in logins) - 60)):
+                by.setdefault(r["vip"], []).append((r["start"], r["end"] if r["end"] > 0 else max(r["seen"], r["start"]) + 300 if r["end"] == LOST else 9e9, r))
+        out = []
+        for x in logins:
+            c = by.get(x["ip"], [])
+            v = next((r for s, e, r in c if s <= x["ts"] <= e), None) or next((r for s, e, r in c if s - 60 <= x["ts"] <= e + 60), None)      # 시계 차이 1분까지
+            if v:
+                out.append((x, v))
+        return out
+
+    async def names(self, logins: list[dict]) -> dict[str, dict]:
+        """{'주소|시각': {user, from, cc, own}}"""
+        want = [r for r in logins if r["ip"] and self.hub.local(r["ip"])]
+        return {f"{x['ip']}|{int(x['ts'])}": {"user": v["user"], "from": v["ip"], **self._tag(v["ip"])} for x, v in await self._own(want)}
+
+    async def _servers(self, rows: list[dict]) -> None:
+        """VPN 접속마다 그동안 그 내부 IP 로 로그인한 서버"""
+        d: dict[int, dict[tuple, dict]] = {}
+        if vs := [r for r in rows if r["vip"]]:
+            ips = list({r["vip"] for r in vs})[:500]
+            log = await self.store.q(f"SELECT host, ts, user, ip, msg FROM win_event WHERE kind='login' AND ts>? AND ip IN ({','.join('?' * len(ips))}) ORDER BY ts DESC LIMIT 20000", (min(r["start"] for r in vs) - 60, *ips))   # noqa: S608
+            for x, v in await self._own(log):
+                y = d.setdefault(v["id"], {}).setdefault((x["host"], x["user"]), {"host": x["host"], "user": x["user"], "ts": x["ts"], "n": 0})
+                y["n"] += 1
+        for r in rows:
+            r["servers"] = list(d.get(r["id"], {}).values())[:12]
+
+    async def user(self, user: str, dev: str) -> dict[str, Any] | None:
+        await self.win_flush()
+        rows = await self.store.q("SELECT * FROM fg_vpn WHERE lower(user)=lower(?) AND (?='' OR dev=?) ORDER BY start DESC LIMIT 1000", (user, dev, dev))
+        now = time.time()
+        fl = await self.store.q("SELECT ip, SUM(n) n, MAX(last) last FROM fg_vpn_fail WHERE lower(user)=lower(?) AND (?='' OR dev=?) GROUP BY ip ORDER BY n DESC LIMIT 50", (user, dev, dev))
+        if not rows and not fl:
+            return None
+        ips: dict[str, dict] = {}
+        hod, wd = [0] * 24, [0] * 7
+        for r in rows:
+            r.update(self._tag(r["ip"]), open=r["end"] == 0)
+            x = ips.setdefault(r["ip"], {"ip": r["ip"], "cc": r["cc"], "own": r["own"], "n": 0, "first": r["start"], "last": r["start"], "secs": 0})
+            x["n"] += 1
+            x["first"] = min(x["first"], r["start"])
+            x["secs"] += max(0, (r["end"] or now) - r["start"]) if r["end"] >= 0 else 0
+            t = time.localtime(r["start"])
+            hod[t.tm_hour] += 1
+            wd[t.tm_wday] += 1
+        await self._servers(rows[:300])
+        sv: dict[str, dict] = {}
+        for r in rows[:300]:
+            for s in r["servers"]:
+                y = sv.setdefault(s["host"], {"host": s["host"], "n": 0, "last": 0, "users": []})
+                y["n"] += s["n"]
+                y["last"] = max(y["last"], s["ts"])
+                if s["user"] not in y["users"]:
+                    y["users"].append(s["user"])
+        return {"user": rows[0]["user"] if rows else user, "dev": dev, "n": len(rows), "first": rows[-1]["start"] if rows else 0, "ips": sorted(ips.values(), key=lambda x: -x["last"])[:60], "hod": hod, "wd": wd, "rows": rows[:100],
+                "servers": sorted(sv.values(), key=lambda x: -x["last"]), "fails": [{**f, **self._tag(f["ip"])} for f in fl]}
+
+    async def win_flush(self) -> None:
+        await self.hub.win.flush()
+        await self.tick(time.time())
+
+    async def csv(self) -> str:
+        import csv as C
+        import io
+        await self.win_flush()
+        f = io.StringIO()
+        w = C.writer(f)
+        safe = lambda v: "'" + v if (v := str(v or ""))[:1] in ("=", "+", "-", "@", "\t", "\r") else v   # noqa: E731
+        T = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) if t > 0 else ""   # noqa: E731
+        w.writerow(["장비", "계정", "그룹", "접속한 주소", "나라", "통신사", "내부 IP", "방식", "접속한 때", "끊긴 때", "머문 시간(분)", "전송량(MB)", "끊긴 이유", "접속한 서버"])
+        rows = await self.store.q("SELECT * FROM fg_vpn ORDER BY start DESC LIMIT 50000")
+        await self._servers(rows[:3000])
+        for r in rows:
+            g = self._tag(r["ip"])
+            w.writerow([safe(x) for x in (r["dev"], r["user"], r["grp"], r["ip"], g["cc"], g["own"], r["vip"], r["kind"], T(r["start"]), "접속 중" if r["end"] == 0 else T(r["end"]), round((r["end"] - r["start"]) / 60) if r["end"] > 0 else "", round(r["bytes"] / 1e6, 1), r["reason"],
+                                          ", ".join(f"{s['host']}({s['user']})" for s in r.get("servers") or []))])
+        return "\ufeff" + f.getvalue()
+
     async def prune(self, now: float) -> None:
         await self.store.x("DELETE FROM fg_vpn WHERE end<>0 AND start<?", (now - KEEP_DAYS * 86400,))
         await self.store.x("DELETE FROM fg_vpn_fail WHERE hr<?", (int(now // 3600) - 35 * 24,))
@@ -189,6 +302,7 @@ class FgVpn:
     async def view(self) -> dict[str, Any]:
         now = time.time()
         await self.tick(now)
+        await self.hub.win.flush()
         rows = await self.store.q("SELECT * FROM fg_vpn WHERE start>? OR end=0 ORDER BY start DESC LIMIT 5000", (now - KEEP_DAYS * 86400,))
         users: dict[tuple, dict] = {}
         for r in rows:
@@ -211,6 +325,11 @@ class FgVpn:
             x["last"] = max(x["last"], f["last"])
             if f["user"] and len(x["users"]) < 12:
                 x["users"].append(f["user"])
-        devs = [{"name": c.status.get("hostname") or c.name, **{k: (c.fw.get("vpn_now") or {}).get(k) for k in ("ok", "why", "ts")}} for c in self._conns()]
+        show = [r for r in rows if r["open"]] + [r for r in rows if not r["open"]][:300]
+        await self._servers(show)
+        blk = {r["ip"] for r in await self.store.q("SELECT ip FROM threat_block WHERE expires=0 OR expires>?", (now,))}
+        for x in by.values():
+            x["blocked"] = x["ip"] in blk
+        devs = [{"name": c.status.get("hostname") or c.name, **{k: (c.fw.get("vpn_now") or {}).get(k) for k in ("ok", "why", "ts")}, "wan": c.fw.get("wan") or ""} for c in self._conns()]
         return {"devs": devs, "now": [r for r in rows if r["open"]], "recent": [r for r in rows if not r["open"]][:300], "users": [{**u, "ips": len(u["ips"]), "ccs": sorted(u["ccs"])[:8]} for u in sorted(users.values(), key=lambda u: (-u["now"], -u["last"]))][:500],
                 "fails": sorted(by.values(), key=lambda x: -x["n"])[:100], "days": KEEP_DAYS, "ts": now}

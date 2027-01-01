@@ -229,6 +229,7 @@ class ThreatHistory:
     async def tick(self, now: float) -> None:
         self._hour(now)
         self._fortigate()
+        await self.hub.fwb.tick()
         if now - self._t["flush"] >= 60:
             self._t["flush"] = now
             await self.flush()
@@ -236,6 +237,7 @@ class ThreatHistory:
             await self.hub.win.flush()
             self.hub.win.watch.tick(now)
             await self.hub.vpn.tick(now)
+            await self.hub.fwb.sweep()
             if not self._cc_done:
                 self._cc_done = True
                 await self.fill_cc()

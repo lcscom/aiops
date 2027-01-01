@@ -137,6 +137,19 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         """2.77.0 FortiGate VPN — 지금 접속한 사람 · 계정별 마지막 접속 · 지난 접속 · 로그인 실패"""
         return await HUB.vpn.view()
 
+    @r.get("/api/security/fortigate/vpn/user")
+    async def forti_vpn_user(user: str, dev: str = ""):
+        """2.78.0 VPN 계정 하나 — 접속한 곳·시간대·들어간 서버·실패"""
+        d = await HUB.vpn.user(user[:120], dev[:120])
+        if not d:
+            raise HTTPException(404, "접속 기록이 없는 계정입니다")
+        return d
+
+    @r.get("/api/security/fortigate/vpn/export")
+    async def forti_vpn_export(request: Request):
+        await audit(request, "vpn.export", "csv")
+        return Response(await HUB.vpn.csv(), media_type="text/csv; charset=utf-8", headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="vpn-{time.strftime("%Y%m%d")}.csv"'})
+
     @r.get("/api/security/fortigate/device")
     async def forti_device(name: str = ""):
         """2.61.0 FortiGate 장비 전체 요약(설정·상태·점검)"""
@@ -313,6 +326,23 @@ def build_router(ENGINE, HUB, SETTINGS, who, audit, is_external=lambda r: False,
         res = await HUB.fwb.add(host, _ips(b), days, str(b.get("note") or ""), who(request).get("user", ""), b.get("force") is True, client_ip(request))
         await audit(request, "server.block", host, detail={"ips": res["added"][:100], "days": days, "force": b.get("force") is True})
         return res
+
+    @r.post("/api/security/windows/block/auto")
+    async def winblock_auto(request: Request):
+        """2.78.0 {host, n} — 실패 n회 이상인 외부 주소를 저절로 차단(0 이면 끔)"""
+        b = await _json(request)
+        host = str(b.get("host") or "")
+        await _known_host(host)
+        try:
+            k = int(b.get("n"))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "횟수는 숫자여야 합니다") from None
+        if k != 0 and not 3 <= k <= 1000:
+            raise HTTPException(400, "횟수는 3~1000 또는 0(끔)")
+        await HUB.fwb.set_rule(host, k, who(request).get("user", ""))
+        await HUB.fwb.tick()
+        await audit(request, "server.block_auto", host, detail={"n": k})
+        return await HUB.fwb.state(host)
 
     @r.delete("/api/security/windows/block")
     async def winblock_del(request: Request):

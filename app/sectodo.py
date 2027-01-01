@@ -48,7 +48,7 @@ class SecTodo:
             n = next((h["host"] for h in o["hosts"] if h["host"].lower() == g["host"]), "")
             k = (await hub.fwb.store.q1("SELECT COUNT(*) n FROM win_block WHERE host=? AND expires>?", (g["host"], now)))["n"]
             if n and k and (g["off"] or now - g["last"] > 600):
-                add(f"fwb:{n}", "bad" if g["off"] else "warn", n, f"포털에서 차단한 {k}개가 {'막히지 않음 — Windows 방화벽 꺼짐' if g['off'] else '갱신되지 않음'}", "방화벽을 켜야 차단이 듣습니다" if g["off"] else "서버의 차단 프로그램이 응답하지 않습니다. 이미 넣은 차단은 유지되지만 새 차단·해제가 적용되지 않습니다", "win", "" if g["off"] else "Get-ScheduledTask 'AIOps PortalBlock' | Start-ScheduledTask", n)
+                add(f"fwb:{n}", "bad" if g["off"] else "warn", n, f"포털에서 차단한 {k}개가 {'막히지 않음 — Windows 방화벽 꺼짐' if g['off'] else '갱신되지 않음'}", "방화벽을 켜야 차단이 듣습니다" if g["off"] else "서버의 차단 프로그램이 응답하지 않습니다. 이미 넣은 차단은 유지되지만 새 차단·해제가 적용되지 않습니다", "win", "" if g["off"] else ("systemctl status aiops-ipblock --no-pager" if (hub.win.hosts.get(n) or {}).get("os") == "linux" else "Get-ScheduledTask 'AIOps PortalBlock' | Start-ScheduledTask"), n)
         lat = [(ip, s) for ip, s in hub.win.watch.src.items() if hub.local(ip) and len([1 for t in s["hosts"].values() if t >= now - 86400]) >= 3]
         for ip, s in lat[:5]:
             add(f"lat:{ip}", "bad", hub.win.watch._name(ip), f"내부 주소가 서버 {len(s['hosts'])}대에서 로그인 실패", "이 장비가 뚫려 다른 서버로 옮겨 가려는 모양과 같습니다. 백업·점검 프로그램의 비밀번호가 바뀐 것인지도 확인하세요", "win", name="*")

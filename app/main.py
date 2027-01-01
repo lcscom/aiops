@@ -10,6 +10,7 @@ import re
 import secrets
 import ssl
 import time
+import urllib.parse
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -2681,6 +2682,7 @@ AGENT_FILES = {"install-linux.sh": AGENT_DIR / "linux" / "install-agent.sh",
                "install-windows.ps1": AGENT_DIR / "windows" / "install-agent.ps1",
                "posture.ps1": AGENT_DIR / "windows" / "posture.ps1",
                "rdp-autoblock.ps1": AGENT_DIR / "windows" / "rdp-autoblock.ps1",
+               "ip-block.sh": AGENT_DIR / "linux" / "ip-block.sh",
                "ip-block.ps1": AGENT_DIR / "windows" / "ip-block.ps1",
                "uninstall-linux.sh": AGENT_DIR / "linux" / "uninstall-agent.sh"}
 
@@ -2829,12 +2831,18 @@ async def agent_winblock(request: Request):
     """2.76.0 포털의 '차단'을 서버 방화벽에 적용하는 수신 프로그램 설치 명령(서버별 비밀 값 — 이 응답에서만 표시)"""
     b = await request.json()
     host = str(b.get("host") or "")
-    if host not in {h["host"] for h in (await ENGINE.threats.win.overview())["hosts"] if h["os"] == "windows"} or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", host):
-        raise HTTPException(404, "로그를 받은 적 있는 Windows 서버가 아닙니다")
+    osn = {h["host"]: h["os"] for h in (await ENGINE.threats.win.overview())["hosts"]}.get(host)
+    if not osn or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", host):
+        raise HTTPException(404, "로그를 받은 적 있는 서버가 아닙니다")
     srv = _server_url(request)
     i, key = await ENGINE.threats.fwb.enroll(host, who(request).get("user", ""))
     await audit(request, "agent.winblock", host)
-    return {"host": host, "server": srv, "install": _win_script(srv, "ip-block.ps1")[0] + f"-Install -For '{host}' -Server '{srv}' -Id '{i}' -Key '{key}' }}"}
+    if osn == "linux":                                          # 2.78.0 비밀 값은 표준 입력으로 — sudo 기록·프로세스 목록에 남지 않게
+        h = hashlib.sha256(AGENT_FILES["ip-block.sh"].read_bytes()).hexdigest()
+        k = "k" if srv.startswith("https") else ""
+        return {"host": host, "os": osn, "server": srv, "install": f"f=$(mktemp) && curl -fsS{k} --noproxy '{urllib.parse.urlsplit(srv).hostname}' '{srv}/agents/ip-block.sh' -o \"$f\" && echo '{h}  '\"$f\" | sha256sum -c --quiet - && "
+                f"sudo bash \"$f\" --install --for '{host}' --server '{srv}' --id '{i}' <<< '{key}'"}
+    return {"host": host, "os": osn, "server": srv, "install": _win_script(srv, "ip-block.ps1")[0] + f"-Install -For '{host}' -Server '{srv}' -Id '{i}' -Key '{key}' }}"}
 
 
 @app.get("/api/agents/autoblock")

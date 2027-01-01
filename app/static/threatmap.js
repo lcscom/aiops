@@ -410,7 +410,18 @@ config firewall policy
         set logtraffic all
     next
 end`)}</pre><p class="small">· 이 뒤로는 포털에서 IP 마다 차단·해제하면 1분 안팎으로 FortiGate 에 반영됩니다.<br>· <b>만든 정책을 정책 목록의 맨 위로 옮기세요.</b> 허용 정책보다 아래에 있으면 막지 못합니다.<br>· FortiGate 에서 포털 주소로 접속할 수 있어야 하며, 확인은 Security Fabric › External Connectors › AIOps-Block › View Entries.<br>· FortiGate 자체의 VPN·관리 화면으로 오는 접속은 이 정책이 아니라 Local-in 정책에서 막습니다.</p>`;
-  async function feedModal(shown) {
+  // 2.78.0 VPN·관리 화면처럼 FortiGate 자신에게 오는 접속은 Local-in 정책에서만 막힌다
+  const localCli = wan => `<h5>VPN 접속 차단 <small class="muted">FortiOS 7.4 이상 · FortiGate CLI 에 한 번만 직접 실행 · 포털은 실행하지 않음</small></h5><pre class="tm-cli">${esc(`config firewall local-in-policy
+    edit 0
+        set intf "${wan || "any"}"
+        set srcaddr "AIOps-Block"
+        set dstaddr "all"
+        set service "ALL"
+        set schedule "always"
+        set action deny
+    next
+end`)}</pre><p class="small">· 차단 목록(AIOps-Block)을 먼저 등록해야 합니다. 위의 주소 만들기 버튼을 누르면 그 설정이 나옵니다. 이미 등록했다면 다시 누르지 마세요(이전 주소가 무효가 됩니다).<br>· 이미 만든 Local-in 허용 정책이 있으면 그보다 위로 옮기세요.<br>· 목록에 본인 주소가 들어가면 그 주소에서는 VPN 도 관리 화면도 열리지 않습니다. 이때는 내부망이나 콘솔로 들어가 이 정책을 끄세요.</p>`;
+  async function feedModal(shown, wan) {
     let r; try { r = await A.api("GET", "/api/security/feed"); } catch (e) { return A.fail("차단 피드", e); }
     const c = r.config;
     A.modal({title: "방화벽 차단 피드", ok: "", cancel: "닫기", wide: true, html: `<div class="tm-ipd tm-feed"><p class="modal-text">방화벽이 아래 주소를 주기적으로 읽어 갑니다. <b>포털은 방화벽에 접속하거나 설정을 바꾸지 않습니다.</b> 실제 차단은 방화벽에서 이 목록을 정책에 연결했을 때만 일어납니다.</p>
@@ -423,11 +434,12 @@ end`)}</pre><p class="small">· 이 뒤로는 포털에서 IP 마다 차단·해
         <label class="wide"><span>가져갈 수 있는 주소(방화벽 관리 IP·대역)</span><input data-f="allow_from" value="${esc(c.allow_from.join(", "))}"></label></div>
       <p><button class="btn-sm solid" data-fa="save">저장</button> <button class="btn-sm" data-fa="token">${r.has_token ? "주소 새로 만들기" : "켜고 주소 만들기"}</button> <span class="small">지금 ${n(r.count)}개 내보냄</span></p>
       ${shown ? `<p class="tm-url"><code>${esc(location.origin + shown)}</code><small>이 주소는 지금만 보입니다. 방화벽에 바로 넣으세요. FortiGate: Security Fabric › External Connectors › IP Address · pfSense/OPNsense: Firewall › Aliases › URL Table (IPs)</small></p>${fgCli(location.origin + shown)}` : r.has_token ? '<p class="small muted">주소는 만들 때 한 번만 보입니다. 잊었으면 새로 만드세요(이전 주소는 즉시 무효).</p>' : ""}
+      ${wan != null ? localCli(wan) : ""}
       <h5>가져간 방화벽 <small class="muted">서버 재시작 뒤</small></h5>${r.pulls.map(p => `<div class="small"><code>${esc(p.ip)}</code> ${ago(p.ts)} · ${n(p.n)}개 · ${n(p.count)}회</div>`).join("") || '<p class="small muted">아직 없음</p>'}
       <h5>승인한 IP ${r.blocks.length}</h5><div class="tm-blist"><table class="tm-t"><tbody>${r.blocks.slice(0, 300).map(b => `<tr><td><code>${esc(b.ip)}</code>${b.own ? ` <small>${esc(b.own)}</small>` : ""}</td><td>${esc(b.cc ? cname(b.cc) : "?")}</td><td class="small">${b.expires ? tm(b.expires) + " 까지" : "기한 없음"}</td><td class="small wrap">${esc(b.by || "")} ${esc(b.note || "")}</td><td>${b.held ? `<span class="bad small">내보내지 않음: ${esc(b.held)}</span>` : ""}</td><td><button class="btn-sm" data-unb="${esc(b.ip)}">해제</button></td></tr>`).join("") || "<tr><td>없음 — '차단 목록' 화면에서 고르세요</td></tr>"}</tbody></table></div></div>`,
       onOpen: m => m.addEventListener("click", async e => {
         const a = e.target.closest("[data-fa]"), u = e.target.closest("[data-unb]"); if (!a && !u) return;
-        const again = p => { m.querySelector("[data-x]").click(); setTimeout(() => feedModal(p), 50); };
+        const again = p => { m.querySelector("[data-x]").click(); setTimeout(() => feedModal(p, wan), 50); };
         try {
           if (u) { await A.api("DELETE", "/api/security/threats/block", {ips: [u.dataset.unb]}); return again(shown); }
           if (a.dataset.fa === "token") { const t = await A.api("POST", "/api/security/feed/token"); if (!r.has_token && !c.enabled) await A.api("PUT", "/api/security/feed", {enabled: true}); return again(t.path); }
@@ -653,6 +665,6 @@ end`)}</pre><p class="small">· 이 뒤로는 포털에서 IP 마다 차단·해
       st.timer = setInterval(() => { if ($("#drawer-sec").hidden) clearInterval(st.timer); else if (!$("#sec-dash").hidden) load(); else if (["win", "dev", "vpn"].includes(st.sectab) && !document.querySelector(".modal")) window.AIOPS_SECDETAIL[st.sectab](); }, 15000);
     });
     window.AIOPS_SECDASH = {load, state: st};
-    window.AIOPS_GEOMAP = {loadWorld, svg: mapSvg, wire: wireMap, ip: ipDetail, feed: () => feedModal()};      // 2.68.0 Windows 화면도 같은 지도
+    window.AIOPS_GEOMAP = {loadWorld, svg: mapSvg, wire: wireMap, ip: ipDetail, feed: wan => feedModal(null, wan), tab: showTab};      // 2.68.0 Windows 화면도 같은 지도
   });
 })();

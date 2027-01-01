@@ -123,6 +123,52 @@ try:
     ok(rc == 0 and o.count("=====") == 16 and "45.155.205.7" in o and "syntax error" not in o and "command not found" not in o and "invalid" not in o.split("7일 안에 바뀐 /etc")[0].lower(), "침입 확인 명령이 오류 없이 모두 실행됨", str(o.count("=====")))
     ip = api("GET", f"/api/security/threats/ip?ip={BADIP}&hours=24")["servers"]
     ok(len(ip) == 1 and ip[0]["fail"] == 7, "주소 상세에 이 서버의 시도가 모임", str(ip)[:300])
+    print("\n== 포털 차단(2.78.0)")
+    X, Y, SH = "91.240.118.77", "91.240.118.78", "sudo /usr/local/lib/aiops-ipblock/ip-block.sh"           # 네트워크 네임스페이스 안의 '다른 컴퓨터'
+    sh(f"set -e; sudo ip netns add atk; sudo ip link add va type veth peer name vb; sudo ip link set vb netns atk; sudo ip addr add 10.99.0.1/24 dev va; sudo ip link set va up; "
+       f"for c in 'addr add 10.99.0.2/24 dev vb' 'addr add {X}/32 dev vb' 'addr add {Y}/32 dev vb' 'link set vb up' 'link set lo up'; do sudo ip netns exec atk ip $c; done; for i in {X} {Y}; do sudo ip route add $i/32 via 10.99.0.2; done")
+    far = lambda src, pw="wrong": sh(f"sudo ip netns exec atk timeout 20 sshpass -p '{pw}' ssh -b {src} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PubkeyAuthentication=no -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1 -o ConnectTimeout=5 e2e@10.99.0.1 true 2>&1; true")[1]   # noqa: E731
+    nft = lambda: sh("sudo nft list table inet aiops_block 2>/dev/null; true")[1]   # noqa: E731
+    fwb = lambda: g()["fwb"]   # noqa: E731
+    ok("denied" in far(X), "차단 전에는 다른 컴퓨터가 SSH 에 닿음")
+    ins = api("POST", "/api/agents/winblock", {"host": host})["install"]
+    rc, o = sh(ins.replace(f"--for '{host}'", "--for 'other-server'"))
+    ok(rc and "서버용입니다" in o and not Path("/etc/aiops-ipblock").exists(), "다른 서버용 명령은 설치되지 않음", o[-300:])
+    rc, o = sh(ins[:ins.rindex("<<<")] + "<<< 'aiops_blk_" + "x" * 43 + "'")
+    ok(rc and "설치하지 않았습니다" in o and not Path("/etc/aiops-ipblock").exists(), "비밀 값이 틀리면 설치를 멈춤", o[-300:])
+    rc, o = sh(ins, True)
+    ok(rc == 0 and "설치했습니다" in o and bool(wait(lambda: fwb()["agent"] == "ok", 30)), "차단 프로그램 설치", o[-500:])
+    key = ins[ins.rindex("aiops_blk_"):].rstrip("'")
+    ok(key not in sh("ps auxww; sudo journalctl --no-pager -n 3000")[1], "비밀 값이 프로세스 목록과 로그에 없음")
+    t0 = time.time()
+    r = api("POST", "/api/security/windows/block", {"host": host, "ips": [X, "10.99.0.2"]})
+    ok(r["added"] == [X] and bool(wait(lambda: fwb()["items"][0]["st"] == "on", 30)), f"차단 버튼 → 적용 {time.time() - t0:.0f}초", str(fwb()))
+    ok(X in nft() and "timed out" in far(X).lower() and "denied" in far(Y), "막은 주소는 실제로 못 들어오고 다른 주소는 그대로", nft())
+    ok(ssh(ME, "e2e", key=f"{T}/k") == 0, "내 접속은 그대로")
+    sh("sudo nft delete table inet aiops_block")
+    ok(bool(wait(lambda: X in nft(), 40)), "누가 규칙을 지워도 다시 넣음")
+    api("DELETE", "/api/security/windows/block", {"host": host, "ips": [X]})
+    ok(bool(wait(lambda: X not in nft(), 30)) and "denied" in far(X), "해제하면 다시 닿음")
+    api("POST", "/api/security/windows/block/auto", {"host": host, "n": 5})
+    for _ in range(6):
+        far(Y)
+    v = wait(lambda: next((x for x in fwb()["items"] if x["ip"] == Y and x["st"] == "on"), None), 60)
+    ok(bool(v) and v["by"] == "자동" and "timed out" in far(Y).lower(), "5번 틀린 주소를 자동으로 차단", str(fwb()))
+    ok(not {x["ip"] for x in fwb()["items"]} & {ME, ROOTIP}, "로그인에 성공했던 주소는 자동 차단하지 않음", str(fwb()["items"]))
+    api("POST", "/api/security/windows/block/auto", {"host": host, "n": 0})
+    api("POST", "/api/security/windows/block", {"host": host, "ips": [f"45.{i // 250 + 10}.{i % 250 + 1}.9" for i in range(1100)]})
+    ok(bool(wait(lambda: fwb()["agent"] == "ok" and sum(x["st"] == "on" for x in fwb()["items"]) >= 1101, 60)) and nft().count(".9") >= 1100, "1,100개 한꺼번에", str(len(fwb()["items"])))
+    rc, o = sh(SH + " --clear", True)
+    ok(not nft(), "--clear 로 모두 풂", nft())
+    sh(SH + " --resume")
+    ok(bool(wait(lambda: Y in nft(), 30)), "--resume 으로 다시 적용")
+    rc, o = sh(SH + " --status", True)
+    ok("상태: active" in o and "1101" in o, "--status", o)
+    sh("sudo systemctl start aiops-posture.service; sleep 6")
+    ok("aiops" not in str(g()["posture"]["fw"]), "우리 차단 테이블을 방화벽이 켜진 것으로 오해하지 않음", str(g()["posture"]["fw"]))
+    sh(SH + " --uninstall")
+    ok(not nft() and not Path("/etc/aiops-ipblock").exists() and not Path("/etc/systemd/system/aiops-ipblock.service").exists(), "제거하면 남지 않음")
+    sh("sudo ip netns del atk")
     from app import linuxposture as LP
     from app import linuxsec as LX
     print("\n== 고치는 명령")

@@ -141,11 +141,13 @@
   }
   const dur = s => s < 60 ? "1분 미만" : s < 3600 ? `${Math.round(s / 60)}분` : s < 86400 ? `${Math.floor(s / 3600)}시간 ${Math.round(s % 3600 / 60)}분` : `${Math.floor(s / 86400)}일 ${Math.round(s % 86400 / 3600)}시간`;
   // 2.74.0 접속 한 건 = 한 줄. 누르면 그동안 이 서버에서 바뀐 것
+  // 2.78.0 내부 주소가 그때 누구의 VPN 주소였는지
+  const vpnTag = (d, x) => { const v = d.vpn && d.vpn[`${x.ip}|${Math.floor(x.ts)}`]; return v ? `<small class="tm-pt">VPN <button class="btn-link" data-vu="${esc(v.user)}">${esc(v.user)}</button> · ${esc(v.from)}${v.cc || v.own ? ` (${esc([cname(v.cc), v.own].filter(Boolean).join(" "))})` : ""}</small>` : ""; };
   function sessions(d) {
     const L = d.sessions;
     return `<div class="tm-scroll"><table class="tm-t sd-ses"><thead><tr><th>들어온 때</th><th>계정</th><th>주소</th><th>방식</th><th>머문 시간</th><th>그동안 바뀐 것</th><th></th></tr></thead><tbody>${L.map(x => {
       const k = `${x.ts}|${x.user}|${x.ip}`, on = st.ses === k, worst = x.changes.some(c => ["critical", "error"].includes(c.sev));
-      return `<tr class="${x.sev === "critical" && !x.mine ? "sd-hot" : ""}"><td>${tm(x.ts)}</td><td>${user(x.user)}</td><td>${x.ip ? addr(x) : '<span class="muted">콘솔·로컬</span>'}${x.mine ? '<small class="tm-pt">내 접속</small>' : ""}</td><td class="small wrap">${esc(x.msg)}${d.fwb && x.ext && !x.mine && A.can("settings") ? `<div>${blocked(d, x.ip) || `<button class="btn-sm danger" data-wban="${esc(x.ip)}">차단</button>`}</div>` : ""}</td><td class="small">${x.end ? `${dur(x.end - x.ts)}<small class="tm-pt">${tm(x.end)} ${esc(x.end_msg)}</small>` : x.open ? `<b class="warn">접속 중</b><small class="tm-pt">${dur(Date.now() / 1000 - x.ts)}째</small>` : '<span class="muted">끝난 기록 없음</span>'}</td>
+      return `<tr class="${x.sev === "critical" && !x.mine ? "sd-hot" : ""}"><td>${tm(x.ts)}</td><td>${user(x.user)}</td><td>${x.ip ? addr(x) : '<span class="muted">콘솔·로컬</span>'}${x.mine ? '<small class="tm-pt">내 접속</small>' : ""}${vpnTag(d, x)}</td><td class="small wrap">${esc(x.msg)}${d.fwb && x.ext && !x.mine && A.can("settings") ? `<div>${blocked(d, x.ip) || `<button class="btn-sm danger" data-wban="${esc(x.ip)}">차단</button>`}</div>` : ""}</td><td class="small">${x.end ? `${dur(x.end - x.ts)}<small class="tm-pt">${tm(x.end)} ${esc(x.end_msg)}</small>` : x.open ? `<b class="warn">접속 중</b><small class="tm-pt">${dur(Date.now() / 1000 - x.ts)}째</small>` : '<span class="muted">끝난 기록 없음</span>'}</td>
         <td>${x.nchg ? `<button class="btn-sm" data-wses="${esc(k)}" aria-expanded="${on}"><span class="${worst ? "bad" : ""}">${n(x.nchg)}건</span> ${on ? "접기" : "보기"}</button>` : x.end || x.open ? "없음" : "-"}</td><td>${sev(x.mine && x.sev !== "info" ? "info" : x.sev)}</td></tr>${on ? `<tr class="sd-sub"><td colspan="7"><ul>${x.changes.map(c => `<li><span>${tm(c.ts)}</span>${sev(c.sev)}<span class="wrap">${esc(c.msg)}${c.user ? ` <small class="muted">작업자 ${esc(c.user)}</small>` : ""}</span></li>`).join("")}</ul>${x.nchg > x.changes.length ? `<small class="muted">외 ${n(x.nchg - x.changes.length)}건</small>` : ""}<small class="muted">같은 시간에 일어난 일입니다. 이 사람이 했다는 뜻은 아닙니다.</small></td></tr>` : ""}`; }).join("") || '<tr><td colspan="7" class="muted">이 기간 로그인 기록 없음</td></tr>'}</tbody></table></div>`;
   }
   function lxPosture(d) {
@@ -174,8 +176,10 @@
       <div class="sd-kv"><span>방화벽<b>${Object.entries(p.fw).map(([k, v]) => `${esc(k)} ${v ? "켜짐" : '<em class="bad">꺼짐</em>'}`).join(" · ") || "확인 못 함"}</b></span><span>원격 데스크톱<b>${r ? r.on ? `포트 ${r.port} · NLA ${r.nla ? "켜짐" : '<em class="bad">꺼짐</em>'}` : "꺼짐" : "확인 못 함"}</b></span><span>인터넷에서 닿는 포트<b>${ports}</b></span><span>자동 차단<b>${{on: "동작 중", trial: "시험 중", off: "멈춤", none: "없음"}[p.autoblock] || "없음"}</b></span><span>백신<b>${p.av ? p.av.rt ? "실시간 보호 켜짐" : '<em class="bad">실시간 보호 꺼짐</em>' : "확인 못 함"}</b></span><span>마지막 업데이트<b>${esc(p.patch || "확인 못 함")}</b></span><span>관리자<b>${esc(p.admins.map(x => x.split("\\").pop()).join(", ") || "확인 못 함")}</b></span><span>켜진 계정<b>${esc(p.users.map(u => u.name).join(", ") || "확인 못 함")}</b></span></div>
       <p class="small ${old ? "bad" : "muted"}">${esc(p.os.name || "")} · ${ago(d.posture_ts)} 확인${old ? " — 점검이 멈춘 것 같습니다. 예약 작업 'AIOps Posture' 를 확인하세요" : " · 1시간마다"} · 닿는 포트는 이 서버의 방화벽 규칙으로 계산한 값이며 앞단 장비의 차단은 반영하지 않습니다</p>`);
   }
-  // 2.76.0 이 서버의 Windows 방화벽에서 차단 — 서버가 목록을 가져가 스스로 적용
+  // 2.76.0 이 서버의 방화벽에서 차단 — 서버가 목록을 가져가 스스로 적용
   const ST = {on: '<b class="sd-auto">차단됨</b>', wait: '<b class="warn">적용 중</b>', hold: '<b class="warn">접속 중이라 미룸</b>', off: '<b class="bad">방화벽이 꺼져 안 막힘</b>'};
+  // 2.78.0 막은 뒤에도 실패가 오는지 — 시간 단위 집계라 막은 다음 시간부터 셈
+  const effect = x => x.st !== "on" ? "-" : x.after ? `<b class="bad">막은 뒤에도 실패 ${n(x.after)}회</b><small class="tm-pt">${tm(x.after_last)}</small>` : Date.now() / 1000 - x.added < 7200 ? '<span class="muted">확인 중</span>' : "막은 뒤 시도 없음";
   const stOf = (d, x) => ["none", "wait"].includes(d.fwb.agent) ? '<b class="bad">서버 설정 필요</b>' : d.fwb.agent === "dead" ? '<b class="bad">서버 응답 없음</b>' : ST[x.st];
   function blocked(d, ip) {
     const x = d.fwb && d.fwb.items.find(i => i.ip === ip);
@@ -187,8 +191,10 @@
     const f = d.fwb; if (!f) return "";
     const msg = {none: "이 서버는 아직 포털의 차단을 받지 않습니다. 서버에서 명령을 한 번 실행하면 그다음부터 버튼만으로 막힙니다.", wait: "설치 명령을 만들었지만 서버가 아직 연결하지 않았습니다.",
       dead: `서버의 차단 프로그램이 ${f.last ? ago(f.last) : ""}부터 응답하지 않습니다. 이미 넣은 차단은 유지되지만 새 차단·해제는 적용되지 않습니다.`, off: `<b>Windows 방화벽이 꺼져 있어(${esc(f.off)}) 차단이 듣지 않습니다.</b> 노출 점검의 '고치는 명령'으로 켜세요.`, ok: `연결됨 · ${ago(f.last)} 확인 · 차단은 해제할 때까지 유지`}[f.agent];
-    return card(`이 서버에서 차단한 주소 <small>${n(f.items.length)}</small>`, `<p class="small ${f.agent === "ok" ? "muted" : "bad"}">${msg}${f.agent !== "ok" && f.agent !== "off" && A.can("settings") ? ' <button class="btn-sm solid" data-wbanset>서버 설정 명령</button>' : ""}${A.can("settings") ? ' <button class="btn-sm" data-wfeed>FortiGate 연결</button>' : ""}</p>
-      ${table(["주소", "상태", "풀리는 때", "차단한 사람", ""], f.items.map(x => `<tr><td><button class="tm-ip" data-wip="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${stOf(d, x)}</td><td class="small">${x.expires > 9e9 ? "계속" : tm(x.expires)}</td><td class="small">${esc(x.by || "-")}<small class="tm-pt">${tm(x.added)}</small></td><td>${A.can("settings") ? `<button class="btn-sm" data-wunban="${esc(x.ip)}">해제</button>` : ""}</td></tr>`), "차단한 주소 없음")}`);
+    const bad = f.items.filter(x => x.st === "on" && x.after), lx = d.os === "linux";
+    const auto = A.can("settings") ? `<p class="sd-acts small"><label>자동 차단 <select data-wauto aria-label="자동 차단">${[[0, "끔"], [3, "3번 실패"], [5, "5번 실패"], [10, "10번 실패"], [30, "30번 실패"], ...([0, 3, 5, 10, 30].includes(f.auto) ? [] : [[f.auto, `${f.auto}번 실패`]])].map(([v, t]) => `<option value="${v}" ${v === f.auto ? "selected" : ""}>${t}</option>`).join("")}</select></label> <span class="muted">24시간에 이만큼 틀린 외부 주소를 30일 차단 · 최근 30일에 로그인에 성공한 주소와 '내 접속'은 빼고</span></p>` : f.auto ? `<p class="small muted">자동 차단 켜짐 — ${f.auto}번 실패</p>` : "";
+    return card(`이 서버에서 차단한 주소 <small>${n(f.items.length)}</small>`, `<p class="small ${f.agent === "ok" ? "muted" : "bad"}">${msg}${f.agent !== "ok" && f.agent !== "off" && A.can("settings") ? ' <button class="btn-sm solid" data-wbanset>서버 설정 명령</button>' : ""}${A.can("settings") ? ' <button class="btn-sm" data-wfeed>FortiGate 연결</button>' : ""}</p>${auto}${bad.length ? `<p class="tm-geo-warn"><b>차단했는데도 로그인 실패가 들어오는 주소 ${n(bad.length)}개</b> — ${bad.slice(0, 3).map(x => esc(x.ip)).join(", ")}. ${lx ? "서버에서 <code>sudo nft list table inet aiops_block</code> 로 규칙을 확인하세요." : "방화벽 규칙과 서비스가 켜져 있는지 확인하세요."}</p>` : ""}
+      ${table(["주소", "상태", "효과", "풀리는 때", "차단한 사람", ""], f.items.map(x => `<tr><td><button class="tm-ip" data-wip="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${stOf(d, x)}</td><td class="small">${effect(x)}</td><td class="small">${x.expires > 9e9 ? "계속" : tm(x.expires)}</td><td class="small">${esc(x.by || "-")}${x.note ? `<small class="tm-pt">${esc(x.note)}</small>` : ""}<small class="tm-pt">${tm(x.added)}</small></td><td>${A.can("settings") ? `<button class="btn-sm" data-wunban="${esc(x.ip)}">해제</button>` : ""}</td></tr>`), "차단한 주소 없음")}`);
   }
   // 2.77.0 묻지 않고 바로, 기한 없이. 본인일 수 있는 주소만 한 번 확인
   async function ban(ips) {
@@ -213,6 +219,13 @@
   }
   async function banSetup() {
     let r; try { r = await A.api("POST", "/api/agents/winblock", {host: st.host}); } catch (e) { return A.fail("서버 설정 명령", e); }
+    if (r.os === "linux") {
+      const s = "sudo /usr/local/lib/aiops-ipblock/ip-block.sh";
+      return A.modal({title: `차단 받기 설정 — ${st.host}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text"><b>${esc(st.host)}</b> 의 셸에 한 번만 붙여 넣으세요(sudo 권한 필요). 그다음부터는 이 화면의 차단·해제 버튼이 몇 초 안에 그 서버에 적용됩니다. 이미 누른 차단은 설치하자마자 적용됩니다.</p>
+      <pre class="tm-cli">${esc(r.install)}</pre>
+      <p class="small">· 서버가 포털에 연결해 자기 차단 목록을 받아 갑니다. 포털이 서버에 접속하거나 명령을 실행하지 않으며, 받을 수 있는 것은 차단할 IP 뿐입니다.<br>· 전용 nftables 테이블(없으면 iptables 체인)만 쓰고 ufw·firewalld 등 기존 규칙과 SSH 설정은 바꾸지 않습니다.<br>· 내부 대역은 막지 않으므로 잘못 막아도 내부망과 콘솔로는 들어올 수 있습니다.<br>· 명령에는 이 서버 전용 비밀 값이 있어 지금만 보입니다. 다시 만들면 이전 것은 못 씁니다.</p>
+      <h5>관리</h5><pre class="tm-cli">${esc(`${s} --status     # 상태\n${s} --clear      # 급할 때: 차단을 모두 풀고 멈춤\n${s} --uninstall  # 제거(규칙 포함)`)}</pre>`}).then(() => loadWin());
+    }
     const c = "powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\aiops-ipblock\\ip-block.ps1";
     return A.modal({title: `차단 받기 설정 — ${st.host}`, ok: "", cancel: "닫기", wide: true, html: `<p class="modal-text"><b>${esc(st.host)}</b> 의 <b>관리자 PowerShell</b> 에 한 번만 붙여 넣으세요. 그다음부터는 이 화면의 차단·해제 버튼이 몇 초 안에 그 서버의 Windows 방화벽에 적용됩니다. 이미 누른 차단은 설치하자마자 적용됩니다.</p>
       <pre class="tm-cli">${esc(r.install)}</pre>
@@ -269,9 +282,38 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
   }
 
   // 2.77.0 FortiGate VPN — 누가 어떤 계정으로 어디서, 마지막 접속은 언제
+  const srv = r => (r.servers || []).length ? r.servers.map(s => `<button class="btn-link" data-vs="${esc(s.host)}">${esc(s.host)}</button><small class="tm-pt">${esc(s.user)} · ${tm(s.ts)}${s.n > 1 ? ` · ${n(s.n)}회` : ""}</small>`).join("") : '<span class="muted">-</span>';
+  const vu = u => `<button class="btn-link" data-vu="${esc(u)}"><b>${esc(u)}</b></button>`;
+  // 2.78.0 VPN 계정 하나
+  async function vpnUser(u) {
+    let d; try { d = await A.api("GET", `/api/security/fortigate/vpn/user?user=${encodeURIComponent(u)}`); } catch (e) { return A.fail("VPN 계정", e); }
+    const mx = Math.max(1, ...d.hod), off = d.hod.reduce((a, v, h) => a + (h < 7 || h >= 20 ? v : 0), 0);
+    return A.modal({title: `VPN 계정 — ${d.user}`, ok: "", cancel: "닫기", wide: true, html: `<div class="sd-vu"><div class="sd-tiles">${tile("접속", `${n(d.n)}회`, "", d.first ? `${tm(d.first)}부터` : "")}${tile("쓴 주소", n(d.ips.length))}${tile("밤·새벽 접속", `${n(off)}회`, "", "20시~7시")}${tile("로그인 실패", n(d.fails.reduce((a, f) => a + f.n, 0)), d.fails.length ? "warn" : "")}</div>
+      <h5>접속한 시간대</h5><div class="sd-hod" role="img" aria-label="시간대별 접속 횟수">${d.hod.map((v, h) => `<i title="${h}시 ${v}회"><b style="height:${v ? Math.max(6, v / mx * 100) : 0}%"></b><small>${h % 6 ? "" : h}</small></i>`).join("")}</div>
+      <h5>접속한 곳</h5>${table(["주소", "횟수", "머문 시간", "처음", "마지막"], d.ips.map(x => `<tr><td>${addr(x)}</td><td>${n(x.n)}</td><td class="small">${x.secs ? dur(x.secs) : "-"}</td><td class="small">${tm(x.first)}</td><td class="small">${tm(x.last)}</td></tr>`), "기록 없음")}
+      <h5>VPN 으로 들어와 로그인한 서버</h5>${table(["서버", "서버 계정", "횟수", "마지막"], d.servers.map(s => `<tr><td><b>${esc(s.host)}</b></td><td>${s.users.map(esc).join(", ")}</td><td>${n(s.n)}</td><td class="small">${tm(s.last)}</td></tr>`), "이어진 로그인 없음 — 서버 로그를 보내는 서버이고, VPN 이 주소를 바꾸지(NAT) 않을 때만 이어집니다")}
+      <h5>지난 접속</h5>${table(["접속한 때", "머문 시간", "접속한 곳", "내부 IP", "접속한 서버"], d.rows.map(r => `<tr><td>${tm(r.start)}</td><td class="small">${r.open ? '<b class="sd-auto">접속 중</b>' : r.end > 0 ? dur(r.end - r.start) : "-"}</td><td>${addr(r)}</td><td>${r.vip ? `<code>${esc(r.vip)}</code>` : "-"}</td><td class="small">${r.servers && r.servers.length ? r.servers.map(s => `${esc(s.host)} <span class="muted">${esc(s.user)}</span>`).join("<br>") : "-"}</td></tr>`), "기록 없음")}
+      ${d.fails.length ? `<h5>로그인 실패 <small class="muted">최근 35일</small></h5>${table(["주소", "실패", "마지막"], d.fails.map(f => `<tr><td>${addr(f)}</td><td>${n(f.n)}</td><td class="small">${tm(f.last)}</td></tr>`), "")}` : ""}</div>`,
+      onOpen: m => m.addEventListener("click", e => { const i = e.target.closest("[data-wip]"); if (i) { m.querySelector("[data-x]").click(); setTimeout(() => window.AIOPS_GEOMAP.ip(i.dataset.wip), 50); } })});
+  }
+  async function vpnBlock(ips) {
+    const d = st.vpn, wan = ((d && d.devs.find(x => x.wan)) || {}).wan || "";
+    try {
+      const r = await A.api("POST", "/api/security/threats/block", {ips, days: 0, note: "VPN 로그인 공격"}), sk = Object.entries(r.skipped);
+      if (sk.length) A.fail(`${sk.length}개는 막지 않음`, new Error(`${sk[0][0]}: ${sk[0][1]}`));
+      await loadVpn();
+      if (!r.added.length) return;
+      const f = await A.api("GET", "/api/security/feed");
+      if (!f.config.enabled || !f.pulls.length) return window.AIOPS_GEOMAP.feed(wan);
+      A.ok(`${r.added.length}개를 FortiGate 목록에 넣음`, "VPN 접속은 Local-in 정책이 있어야 막힙니다 — 'FortiGate 설정' 확인");
+    } catch (x) { A.fail("차단 실패", x); }
+  }
+  const vpnBulk = d => d.fails.filter(f => !f.ok && !f.blocked && f.n >= 10 && f.cc !== "LAN").map(f => f.ip);
   async function loadVpn() {
     const box = $("#sec-vpn"); let d;
     try { d = await A.api("GET", "/api/security/fortigate/vpn", undefined, {background: true}); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    st.vpn = d;
+    const can = A.can("settings"), vb = can ? vpnBulk(d).length : 0;
     const tops = $$(".tm-scroll", box).map(x => x.scrollTop), q = (st.vq || "").toLowerCase(), hit = r => !q || [r.user, r.ip, r.vip, r.own, r.grp, cname(r.cc)].some(v => String(v || "").toLowerCase().includes(q));
     const multi = d.devs.length > 1, noapi = d.devs.filter(x => x.ok === false), S = Date.now() / 1000, from = r => `<td>${addr(r)}</td>`, many = d.now.filter((r, _i, a) => a.some(o => o.user.toLowerCase() === r.user.toLowerCase() && o.ip !== r.ip));
     const rec = d.recent.filter(hit), us = d.users.filter(hit), foc = document.activeElement && document.activeElement.matches("[data-vq]");
@@ -279,12 +321,12 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
       <div class="sd-tiles">${tile("지금 접속 중", `${n(d.now.length)}명`)}${tile("최근 30일에 쓴 계정", n(d.users.filter(u => S - u.last < 30 * 86400).length), "", `전체 ${n(d.users.length)}`)}${tile("로그인 실패(7일)", n(d.fails.reduce((a, f) => a + f.n, 0)), d.fails.length ? "bad" : "", `주소 ${n(d.fails.length)}${d.fails.length === 100 ? "곳 이상" : "곳"}`)}</div>
       ${noapi.length ? `<p class="tm-geo-warn"><b>FortiGate 에서 지금 접속 목록을 읽지 못했습니다</b> — ${noapi.map(x => `${esc(x.name)}: ${esc(x.why || "")}`).join(", ")}. 아래는 VPN 로그로만 판단한 것이라 이미 끊긴 접속이 남아 있을 수 있습니다.</p>` : ""}
       ${many.length ? `<p class="tm-geo-warn"><b>같은 계정이 여러 주소에서 동시에 접속 중입니다</b> — ${[...new Set(many.map(r => r.user))].map(esc).join(", ")}. 계정을 함께 쓰거나 비밀번호가 새어 나갔을 수 있습니다.</p>` : ""}
-      ${card(`지금 접속 중 <small>${n(d.now.length)}</small>`, table(["계정", "접속한 곳", "받은 내부 IP", "방식", "접속한 때", "전송량", "2단계 인증", ...(multi ? ["장비"] : [])], d.now.map(r => `<tr><td><b>${esc(r.user)}</b>${r.grp ? `<small class="tm-pt">${esc(r.grp)}</small>` : ""}</td>${from(r)}<td>${r.vip ? `<code>${esc(r.vip)}</code>` : "-"}</td><td class="small">${esc(r.kind)}</td><td>${tm(r.start)}<small class="tm-pt">${dur(S - r.start)}째</small></td><td class="small">${r.bytes ? bytes(r.bytes) : "-"}</td><td>${r.mfa == null ? '<span class="muted">모름</span>' : r.mfa ? "켜짐" : '<span class="warn">꺼짐</span>'}</td>${multi ? `<td class="small">${esc(r.dev)}</td>` : ""}</tr>`), "지금 VPN 에 접속한 사람 없음"))}
-      <p class="sd-acts"><input type="search" data-vq placeholder="계정·주소·나라로 찾기" value="${esc(st.vq || "")}" aria-label="계정·주소·나라로 찾기"></p>
-      ${card(`계정별 마지막 접속 <small>${n(us.length)}</small>`, table(["계정", "마지막 접속", "끊긴 때", "마지막에 접속한 곳", "접속 횟수", "쓴 주소", "실패(7일)", ...(multi ? ["장비"] : [])], us.map(u => `<tr><td><b>${esc(u.user)}</b>${u.grp ? `<small class="tm-pt">${esc(u.grp)}</small>` : ""}</td><td>${tm(u.last)}<small class="tm-pt">${ago(u.last)}</small></td><td class="small">${u.now ? '<b class="sd-auto">접속 중</b>' : u.end > 0 ? tm(u.end) : '<span class="muted">기록 없음</span>'}</td>${from(u)}<td>${n(u.n)}</td><td class="small">${n(u.ips)}곳${u.ccs.length > 1 ? `<small class="tm-pt">${u.ccs.map(cname).map(esc).join(", ")}</small>` : ""}</td><td>${u.fail ? `<span class="${u.fail >= 10 ? "bad" : ""}">${n(u.fail)}</span>` : "0"}</td>${multi ? `<td class="small">${esc(u.dev)}</td>` : ""}</tr>`), q ? "찾는 계정 없음" : "VPN 접속 기록 없음"))}
-      ${card(`지난 접속 <small>${n(rec.length)}</small>`, table(["접속한 때", "끊긴 때", "머문 시간", "계정", "접속한 곳", "내부 IP", "방식", "전송량"], rec.map(r => `<tr><td>${tm(r.start)}</td><td class="small">${r.end > 0 ? tm(r.end) : '<span class="muted">기록 없음</span>'}</td><td class="small">${r.end > 0 ? dur(r.end - r.start) : "-"}</td><td><b>${esc(r.user)}</b></td>${from(r)}<td>${r.vip ? `<code>${esc(r.vip)}</code>` : "-"}</td><td class="small">${esc(r.kind)}</td><td class="small">${r.bytes ? bytes(r.bytes) : "-"}</td></tr>`), "기록 없음"))}
-      ${card("VPN 로그인 실패 <small>최근 7일 · 주소별</small>", table(["주소", "실패", "시도한 계정", "마지막", "결과"], d.fails.map(f => `<tr class="${f.ok && f.n >= 10 ? "sd-hot" : ""}">${from(f)}<td><b>${n(f.n)}</b></td><td class="small wrap">${f.users.map(esc).join(", ") || "-"}</td><td class="small">${tm(f.last)}</td><td>${f.ok ? "성공한 적 있음" : "실패만"}</td></tr>`), "실패 없음"))}
-      <p class="small muted">지금 접속은 FortiGate 를 읽을 때마다, 이력은 VPN 로그로 쌓으며 ${d.days}일 보관합니다. 로그가 없던 기간의 접속은 나오지 않습니다. 읽기 전용이며 접속을 끊지 않습니다.</p>`}`;
+      ${card(`지금 접속 중 <small>${n(d.now.length)}</small>`, table(["계정", "접속한 곳", "받은 내부 IP", "방식", "접속한 때", "전송량", "접속한 서버", "2단계 인증", ...(multi ? ["장비"] : [])], d.now.map(r => `<tr><td>${vu(r.user)}${r.grp ? `<small class="tm-pt">${esc(r.grp)}</small>` : ""}</td>${from(r)}<td>${r.vip ? `<code>${esc(r.vip)}</code>` : "-"}</td><td class="small">${esc(r.kind)}</td><td>${tm(r.start)}<small class="tm-pt">${dur(S - r.start)}째</small></td><td class="small">${r.bytes ? bytes(r.bytes) : "-"}</td><td class="small">${srv(r)}</td><td>${r.mfa == null ? '<span class="muted">모름</span>' : r.mfa ? "켜짐" : '<span class="warn">꺼짐</span>'}</td>${multi ? `<td class="small">${esc(r.dev)}</td>` : ""}</tr>`), "지금 VPN 에 접속한 사람 없음"))}
+      <p class="sd-acts"><input type="search" data-vq placeholder="계정·주소·나라로 찾기" value="${esc(st.vq || "")}" aria-label="계정·주소·나라로 찾기"> <button class="btn-sm" data-vcsv>CSV 내려받기</button></p>
+      ${card(`계정별 마지막 접속 <small>${n(us.length)}</small>`, table(["계정", "마지막 접속", "끊긴 때", "마지막에 접속한 곳", "접속 횟수", "쓴 주소", "실패(7일)", ...(multi ? ["장비"] : [])], us.map(u => `<tr><td>${vu(u.user)}${u.grp ? `<small class="tm-pt">${esc(u.grp)}</small>` : ""}</td><td>${tm(u.last)}<small class="tm-pt">${ago(u.last)}</small></td><td class="small">${u.now ? '<b class="sd-auto">접속 중</b>' : u.end > 0 ? tm(u.end) : '<span class="muted">기록 없음</span>'}</td>${from(u)}<td>${n(u.n)}</td><td class="small">${n(u.ips)}곳${u.ccs.length > 1 ? `<small class="tm-pt">${u.ccs.map(cname).map(esc).join(", ")}</small>` : ""}</td><td>${u.fail ? `<span class="${u.fail >= 10 ? "bad" : ""}">${n(u.fail)}</span>` : "0"}</td>${multi ? `<td class="small">${esc(u.dev)}</td>` : ""}</tr>`), q ? "찾는 계정 없음" : "VPN 접속 기록 없음"))}
+      ${card(`지난 접속 <small>${n(rec.length)}</small>`, table(["접속한 때", "끊긴 때", "머문 시간", "계정", "접속한 곳", "내부 IP", "방식", "전송량", "접속한 서버"], rec.map(r => `<tr><td>${tm(r.start)}</td><td class="small">${r.end > 0 ? tm(r.end) : '<span class="muted">기록 없음</span>'}</td><td class="small">${r.end > 0 ? dur(r.end - r.start) : "-"}</td><td>${vu(r.user)}</td>${from(r)}<td>${r.vip ? `<code>${esc(r.vip)}</code>` : "-"}</td><td class="small">${esc(r.kind)}</td><td class="small">${r.bytes ? bytes(r.bytes) : "-"}</td><td class="small">${srv(r)}</td></tr>`), "기록 없음"))}
+      ${card("VPN 로그인 실패 <small>최근 7일 · 주소별</small>", table(["주소", "실패", "시도한 계정", "마지막", "결과"], d.fails.map(f => `<tr class="${f.ok && f.n >= 10 ? "sd-hot" : ""}">${from(f)}<td><b>${n(f.n)}</b></td><td class="small wrap">${f.users.map(esc).join(", ") || "-"}</td><td class="small">${tm(f.last)}</td><td>${f.blocked ? "FortiGate 목록에 있음" : f.ok ? "성공한 적 있음" : f.cc === "LAN" ? "내부" : can ? `<button class="btn-sm" data-vban="${esc(f.ip)}">차단</button>` : "실패만"}</td></tr>`), "실패 없음") + (can && d.fails.length ? `<p>${vb ? `<button class="btn-sm solid" data-vbanall>10번 이상 실패한 주소 ${n(vb)}개 모두 차단</button> ` : ""}<button class="btn-sm" data-vfeed>FortiGate 설정</button> <span class="small muted">FortiGate 가 이 목록을 읽어 갑니다. 포털은 FortiGate 설정을 바꾸지 않습니다</span></p>` : ""))}
+      <p class="small muted">지금 접속은 FortiGate 를 읽을 때마다, 이력은 VPN 로그로 쌓으며 ${d.days}일 보관합니다. 로그가 없던 기간의 접속은 나오지 않습니다. 접속한 서버는 로그를 보내는 서버만, VPN 이 주소를 바꾸지(NAT) 않을 때 이어집니다. 읽기 전용이며 접속을 끊지 않습니다.</p>`}`;
     $$(".tm-scroll", box).forEach((x, i) => { if (tops[i]) x.scrollTop = tops[i]; });
     if (foc) { const i = $("[data-vq]", box); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
   }
@@ -294,6 +336,7 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
     w.addEventListener("click", async e => {
       const h = e.target.closest("[data-wh]"), t = e.target.closest("[data-wd]"), i = e.target.closest("[data-inst]"), b = e.target.closest("[data-wblk]"), mine = e.target.closest("[data-wmine]"), wall = e.target.closest("[data-wall]"); if (e.target.closest("[data-wfw]")) return fwHelp();
       if (e.target.closest("[data-wab]")) return autoblock();
+      const vn = e.target.closest("[data-vu]"); if (vn) return vpnUser(vn.dataset.vu);
       const bn = e.target.closest("[data-wban]"); if (bn) return ban([bn.dataset.wban]);
       if (e.target.closest("[data-wbanall]")) return ban(bulkIps(st.d));
       if (e.target.closest("[data-wfeed]")) return window.AIOPS_GEOMAP.feed();
@@ -316,9 +359,23 @@ Get-NetFirewallPortFilter | ? LocalPort -eq "$port" | Get-NetFirewallRule | ? { 
         const r = await A.api("POST", "/api/security/threats/block", {ips, days: 30, note: `서버 로그인 공격 — ${st.host}`}); A.ok(`${r.added.length}개 차단 승인`, "방화벽 피드를 연결했다면 방화벽이 다음에 읽을 때 적용됩니다"); loadWin(); } catch (x) { A.fail("승인 실패", x); } }
       else if (b) { try { const r = await A.api("POST", "/api/security/threats/block", {ips: [b.dataset.wblk], days: 30, note: `서버 로그인 공격 — ${st.host === "*" ? "여러 서버" : st.host}`}); const sk = Object.values(r.skipped)[0]; sk ? A.fail("승인하지 않음", new Error(sk)) : A.ok("차단 승인", "방화벽 피드를 연결했다면 방화벽이 다음에 읽을 때 적용됩니다"); loadWin(); } catch (x) { A.fail("승인 실패", x); } }
     });
+    w.addEventListener("change", async e => {
+      const a = e.target.closest("[data-wauto]"); if (!a) return;
+      try { const r = await A.api("POST", "/api/security/windows/block/auto", {host: st.host, n: +a.value}); if (!+a.value) A.ok("자동 차단 끔", "이미 막은 주소는 그대로 둡니다"); else if (r.agent === "none") await banSetup(); else A.ok("자동 차단 켬", `24시간에 ${a.value}번 실패한 외부 주소를 막습니다`); } catch (x) { A.fail("자동 차단", x); }
+      a.blur(); loadWin();
+    });
     v.addEventListener("change", e => { if (e.target.matches("[data-devsel]")) { st.dev = e.target.value; loadDev(); } });
     const p = $("#sec-vpn"); let vt;
-    p.addEventListener("click", e => { const i = e.target.closest("[data-wip]"); if (i) window.AIOPS_GEOMAP.ip(i.dataset.wip); });
+    p.addEventListener("click", e => {
+      const i = e.target.closest("[data-wip]"), u = e.target.closest("[data-vu]"), s = e.target.closest("[data-vs]"), b = e.target.closest("[data-vban]");
+      if (i) return window.AIOPS_GEOMAP.ip(i.dataset.wip);
+      if (u) return vpnUser(u.dataset.vu);
+      if (s) { st.host = s.dataset.vs; st.map.cc = ""; return window.AIOPS_GEOMAP.tab("win"); }
+      if (b) return vpnBlock([b.dataset.vban]);
+      if (e.target.closest("[data-vbanall]")) return vpnBlock(vpnBulk(st.vpn));
+      if (e.target.closest("[data-vfeed]")) return window.AIOPS_GEOMAP.feed((st.vpn.devs.find(x => x.wan) || {}).wan || "");
+      if (e.target.closest("[data-vcsv]")) { const l = document.createElement("a"); l.href = "/api/security/fortigate/vpn/export"; l.download = ""; l.click(); }
+    });
     p.addEventListener("input", e => { if (e.target.matches("[data-vq]")) { st.vq = e.target.value; clearTimeout(vt); vt = setTimeout(loadVpn, 350); } });
     window.AIOPS_SECDETAIL = {win: loadWin, dev: loadDev, vpn: loadVpn, pick: (k, v) => { if (k === "win") { st.host = v; st.map.cc = ""; } else st.dev = v; }};
   });
