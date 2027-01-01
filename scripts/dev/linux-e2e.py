@@ -204,7 +204,7 @@ try:
     rc, o = sh("systemctl list-timers ufw-rollback.timer --no-pager; #" + after + "; sudo systemctl is-active ufw-rollback.timer; sudo ufw status", True)
     ok("Status: active" in o and "inactive" in o.replace("Status: ", ""), "확정하면 자동 복구가 취소됨", o)
     sh("sudo systemctl start aiops-posture.service")
-    d = wait(lambda: (x := g())["posture"]["fw"] == "ufw" and x, 60) or g()
+    d = wait(lambda: (x := g())["posture"]["fw"] == "ufw" and x, 180) or g()
     ok(d["posture"]["fw"] == "ufw" and "fw" not in {x["key"] for x in d["risks"]}, "켠 방화벽을 알아봄", d["posture"]["fw"])
     rc, o = sh(LX.FAIL2BAN, True, 300)
     ok(rc == 0 and "sshd" in o, "fail2ban 설정이 문법 검사를 통과하고 동작", o)

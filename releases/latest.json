@@ -1,29 +1,33 @@
 {
  "product": "vcf-aiops",
- "version": "2.78.0",
- "created": "2027-01-01T12:32:27+0900",
- "sha256": "8305bc3f5d82354b652e70dcfedf0a9073f514c2275a90d52c65789375ce6894",
- "size": 67461501,
+ "version": "2.79.0",
+ "created": "2027-01-01T13:22:50+0900",
+ "sha256": "40fdb783e2d4669ede544256338ebee077bea5b44d103f531e554c34a25cfd86",
+ "size": 67469131,
  "parts": [
   {
-   "name": "vcf-aiops-patch-2.78.0.tgz.part00",
+   "name": "vcf-aiops-patch-2.79.0.tgz.part00",
    "size": 26214400,
-   "sha256": "fecfc25312ad8fd7404b17ea3f8618a70c0fe18bc7d091ddf106926801d71968"
+   "sha256": "fad27cfb2b9d7089ba049d17f9372acb35ef64ab79cd86081754df7c6181de68"
   },
   {
-   "name": "vcf-aiops-patch-2.78.0.tgz.part01",
+   "name": "vcf-aiops-patch-2.79.0.tgz.part01",
    "size": 26214400,
-   "sha256": "813d429d15da1e4ac3401da3ec28b9e6a19987749e215de14c65a121571fac31"
+   "sha256": "2b3a609708779c26166a98c93de76b5efbb1f279a35d9df4c7eb0da313927f13"
   },
   {
-   "name": "vcf-aiops-patch-2.78.0.tgz.part02",
-   "size": 15032701,
-   "sha256": "f4993b02d811ad2eaae6c53d9bc13cc07b4f5fa38b9ab28b3872bdf29d22b21b"
+   "name": "vcf-aiops-patch-2.79.0.tgz.part02",
+   "size": 15040331,
+   "sha256": "5c0894cad7a6b9a850b836d6a7e151bb7628cb515a8f51d0b477d45239a92dcf"
   }
  ],
  "signing_key": "vcf-aiops-2026-12.pub",
  "signing_key_sha256": "6fc62ebadc9f6072aa0b92ef49a0459b6eea28b717bda24afb3eb34ed18d5eab",
  "changes": [
+  {
+   "version": "2.79.0",
+   "title": "대역 차단과 모든 서버 함께 차단"
+  },
   {
    "version": "2.78.0",
    "title": "차단과 VPN 을 잇는 10가지"
@@ -99,10 +103,6 @@
   {
    "version": "2.61.0",
    "title": "Windows 로그인·침입 관제·FortiGate 장비 전체·NSX 속도 표시 수정"
-  },
-  {
-   "version": "2.60.0",
-   "title": "외부 IP 사업자 판별(Cloudflare·AWS·Azure…)·NSX 포트 통계 HTTP 400 대응·포트 상세"
   }
  ]
 }
